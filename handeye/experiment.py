@@ -26,9 +26,9 @@ DEFAULT_DATA = ROOT / "datasets" / "tianji_full_body_rgbd"
 GRID_DATA = ROOT / "datasets" / "tianji_cvg25_grid_rgbd"
 NBV_METHODS = ("information", "random", "diversity", "custom")
 DEFAULT_GRID_METHODS = ("cvg25_grid", "cvg25_nbv")
-GRID_METHODS = DEFAULT_GRID_METHODS
+GRID_METHODS = (*DEFAULT_GRID_METHODS, "cvg25_dvqf")
 RGBD_METHODS = (*GRID_METHODS, "crv2023")
-METHODS = (*NBV_METHODS, *RGBD_METHODS)
+METHODS = (*NBV_METHODS, *RGBD_METHODS, "dvqf")
 DEFAULT_RESULTS = ROOT / "results" / "tianji"
 BOOTSTRAP = 5
 HOLDOUT = 6
@@ -39,14 +39,15 @@ def write_json(path, value):
 
 
 def default_budget(method):
-    return 48 if method in RGBD_METHODS else 12
+    return 48 if method in (*RGBD_METHODS, "dvqf") else 12
 
 
 class CameraSource:
     def __init__(self, backend, dataset, scene_seed, camera=None, depth=False, grid=False, comparison=False,
-                 observation_views=False):
+                 observation_views=False, native=False):
         from .kinematics import RobotModel, T_FLANGE_CAMERA, T_BASE_BOARD
         self.camera = camera
+        self.native = native
         self.depth_enabled = depth
         self.last_depth = None
         self.dataset = Path(dataset)
@@ -60,6 +61,7 @@ class CameraSource:
         self.robot = RobotModel()
         self.grid_views = []
         self.recorded_observation_views = {}
+        self.native_commands = {}
         self.fixed_test_ids = None
         if backend == "replay":
             data = json.loads(manifest.read_text(encoding="utf-8-sig"))
@@ -68,6 +70,8 @@ class CameraSource:
             self.appearance = data.get("appearance")
             self.appearance_sha256 = data.get("appearance_urdf_sha256")
             combined = data.get("acquisition") == "method_comparison"
+            if native and (not combined or "dvqf" not in data.get("methods", [])):
+                raise ValueError("原生 DVQF 需要含该策略实际运动指令的图库，请重新采图或选择对应记录。")
             if not combined and (data.get("acquisition") == "cvg25_grid") != grid:
                 raise ValueError("CVG25 两种选点方法共用 RGB-D 网格数据，其他方法使用常规视点数据。请检查 --dataset。")
             self.images = {}
@@ -75,18 +79,24 @@ class CameraSource:
             self.measured_poses = {}
             if depth:
                 if (data.get("depth_type") != "distance_to_image_plane" or data.get("depth_unit") != "m"
-                        or "reference_point_base" not in data
                         or any("image" in v and "depth" not in v for v in data["views"])):
-                    raise ValueError("CVG25 需要每帧同步的轴向深度（米）及板中心基座坐标，请选择天机 RGB-D 数据集。")
-                self.base_reference = np.asarray(data["reference_point_base"], dtype=float)
-                if self.base_reference.shape != (3,) or not np.isfinite(self.base_reference).all():
-                    raise ValueError("Invalid reference_point_base in RGB-D manifest")
+                    raise ValueError("所选方法需要每帧同步的轴向深度图（米），请选择天机 RGB-D 数据集。")
+                if not native:
+                    self.base_reference = np.asarray(data.get("reference_point_base"), dtype=float)
+                    if self.base_reference.shape != (3,) or not np.isfinite(self.base_reference).all():
+                        raise ValueError("CVG25 需要图库提供板中心在基座系下的三维坐标。")
             self.views = []
             if combined:
                 self.fixed_test_ids = data["holdout_ids"]
             for v in data["views"]:
                 view = Candidate(int(v["id"]), np.array(v["q"]), np.array(v["T_base_gripper"]))
-                if v.get("role") == "observation":
+                if v.get("role") == "dvqf":
+                    if not native:
+                        continue
+                    self.native_commands[view.id] = view
+                elif native and view.id not in self.fixed_test_ids:
+                    continue
+                elif v.get("role") == "observation":
                     if not observation_views:
                         continue
                     self.recorded_observation_views[view.id] = view
@@ -110,7 +120,7 @@ class CameraSource:
             if camera is not None:
                 self.appearance = APPEARANCE_PATH.name
                 self.appearance_sha256 = sha256(APPEARANCE_PATH.read_bytes()).hexdigest()
-            if depth:
+            if depth and not native:
                 # Known fixture centre, supplied to point registration in base coordinates.
                 centre = [BOARD_SIZE_M[0] / 2, BOARD_SIZE_M[1] / 2, 0., 1.]
                 self.base_reference = (T_BASE_BOARD @ centre)[:3]
@@ -120,7 +130,7 @@ class CameraSource:
             if comparison:
                 self.fixed_test_ids = np.random.default_rng(scene_seed).permutation(40)[:HOLDOUT].tolist()
                 self.views = [self.views[i] for i in self.fixed_test_ids]
-                if not grid:
+                if not grid and not native:
                     poses = self.robot.candidates(count=48, seed=np.random.SeedSequence([scene_seed, 8317]))
                     self.views.extend(Candidate(2000+i, q, self.robot.flange(q)) for i, q in enumerate(poses))
             if grid:
@@ -150,6 +160,10 @@ class CameraSource:
 
     def capture(self, view):
         if self.backend == "replay":
+            if self.native and view.id >= 10000:
+                saved = self.native_commands.get(view.id)
+                if saved is None or not np.allclose(view.q, saved.q, rtol=0, atol=2e-5):
+                    raise ValueError(f"DVQF 指令与录像中的视点 {view.id} 不符，请用原配置回放。")
             if view.id not in self.images:
                 raise ValueError(f"这份实时采图记录没有拍摄视点 {view.id}。按原配置复算，或选用完整图库。")
             if self.depth_enabled:
@@ -249,7 +263,11 @@ class Episode:
             train_views = [view for view in source.views if view.id not in source.fixed_test_ids]
             pool = source.grid_views or [train_views[i] for i in np.random.default_rng(seed).permutation(len(train_views))]
         self.pool = {view.id: view for view in pool}
-        if not 1 <= budget <= len(self.pool):
+        if solver == "dvqf":
+            self.pool.clear()
+            if not 1 <= budget <= 48:
+                raise ValueError("DVQF acquisition budget must be between 1 and 48")
+        elif not 1 <= budget <= len(self.pool):
             raise ValueError(f"Budget must be in [1, {len(self.pool)}]")
         self.budget = budget
         self.observations = []
@@ -265,7 +283,7 @@ class Episode:
         return State(tuple(self.observations), tuple(self.pool.values()), self.X.copy(), self.Y.copy(),
                      self.budget - len(self.attempts))
 
-    def step(self, action):
+    def step(self, action, *, dvqf_phase=None):
         if len(self.attempts) >= self.budget:
             raise ValueError("Acquisition budget exhausted")
         if not isinstance(action, (int, np.integer)) or action not in self.pool:
@@ -276,7 +294,10 @@ class Episode:
         record = {"attempt": len(self.attempts) + 1, "view_id": view.id, "success": False, "fit_updated": False,
                   "corners": 0, "pnp_rmse_px": None, "reason": ""}
         try:
-            if self.source.grid_views:
+            if self.solver == "dvqf":
+                from .dvqf_observations import measure_dvqf
+                obs = measure_dvqf(view, image, self.source.last_depth, dvqf_phase)
+            elif self.source.grid_views:
                 obs = measure_grid(view, image, self.source.last_depth)
             else:
                 obs = measure(view, image)
@@ -307,6 +328,9 @@ class Episode:
                             self.Y = board_pose(np.stack([o.view.T_base_gripper for o in posed]), X,
                                                 np.stack([o.T_camera_board for o in posed]))
                         self.X, self.depth_scale, self.registration_rmse_m = X, scale, rmse
+                    elif self.solver == "dvqf":
+                        from .dvqf import fit_dvqf
+                        self.X, self.Y = fit_dvqf(self.observations)
                     else:
                         self.X, self.Y = fit(self.observations)
                     record["fit_updated"] = True
@@ -330,6 +354,10 @@ def resolve_method(args):
     solver = getattr(args, "solver", None)
     if method and (policy or solver):
         raise ValueError("--method 已指定完整实验方法，不能同时指定 --policy 或 --solver。")
+    if method == "dvqf":
+        return method, "dvqf_native", "dvqf"
+    if method == "cvg25_dvqf":
+        return method, "dvqf_grid_score", "cvg25"
     if method in ("cvg25_nbv", "crv2023"):
         return method, "rgbd_joint_information", "cvg25"
     if method == "cvg25_grid" or (method is None and solver == "cvg25" and not policy):
@@ -354,12 +382,14 @@ def save_image(path, image):
 def run(args, camera=None):
     method, policy_name, solver = resolve_method(args)
     grid = method in RGBD_METHODS
+    native = method == "dvqf"
     budget = args.budget if args.budget is not None else default_budget(method)
-    rgbd = solver == "cvg25"
+    rgbd = solver == "cvg25" or native
     dataset = args.dataset or (GRID_DATA if grid else DEFAULT_DATA)
-    backend = "pinhole" if method == "crv2023" and args.backend == "auto" and not args.dataset else args.backend
+    backend = "pinhole" if method in ("crv2023", "dvqf") and args.backend == "auto" and not args.dataset else args.backend
     source = CameraSource(backend, dataset, args.scene_seed, camera, depth=rgbd, grid=grid,
-                          comparison=getattr(args, "comparison", False), observation_views=method == "crv2023")
+                          comparison=getattr(args, "comparison", False) or native, observation_views=method == "crv2023",
+                          native=native)
     episode = Episode(source, budget, args.seed, solver)
     if grid:
         from .cvg25_views import grid_order
@@ -371,6 +401,9 @@ def run(args, camera=None):
             from .crv2023 import generate_observation_views, select_bootstrap_view
             bootstrap_commands = []
             frozen = False
+    elif native:
+        from .dvqf import DVQFPlanner
+        planner = DVQFPlanner(source.robot)
     else:
         policy = policy_named(policy_name)
     rng = np.random.default_rng([args.seed, 571])
@@ -384,11 +417,20 @@ def run(args, camera=None):
                 {"id": i, "T_base_gripper": episode.pool[i].T_base_gripper.tolist(),
                  "q": episode.pool[i].q.tolist()} for i in planned_ids]})
     for index in range(budget):
-        if grid:
+        if native:
+            command, decision = planner.next_view(episode.observations, episode.X, episode.acquired_views)
+            action = command.id
+            episode.pool[action] = command
+            decision.update(command_q=command.q.tolist(), command_T_base_tcp=command.T_base_gripper.tolist())
+        elif grid:
             if method == "crv2023" and episode.X is None:
                 action, decision = select_bootstrap_view(episode.pool.values(), episode.observations,
                                                          source.base_reference)
                 bootstrap_commands.append(episode.pool[action])
+            elif method == "cvg25_dvqf" and episode.X is not None:
+                from .dvqf_grid import select_grid_view
+                action, decision = select_grid_view(episode.pool.values(), episode.observations,
+                                                    episode.X, episode.Y, source.base_reference)
             elif method in ("cvg25_nbv", "crv2023") and episode.X is not None:
                 if method == "crv2023" and not frozen:
                     views, plan = generate_observation_views(source.robot, episode.X, episode.depth_scale,
@@ -408,16 +450,19 @@ def run(args, camera=None):
                 action = planned_ids[index]
                 decision = {"selection_phase": "bootstrap" if episode.X is None else "fixed_grid",
                             "predicted_gain": None, "candidate_scores": []}
-            # Commit the selection while the chosen image/depth is still unobserved.
-            with (folder / "decisions.jsonl").open("a", encoding="utf-8") as log:
-                log.write(json.dumps(dict(decision, attempt=index + 1, view_id=action), allow_nan=False) + "\n")
         elif len(episode.observations) < BOOTSTRAP or episode.X is None:
             action = next(iter(episode.pool))
         else:
             action = policy(episode.state(), rng)
-        row = episode.step(action)
-        if grid:
-            row.update(selection_phase=decision["selection_phase"], predicted_gain=decision["predicted_gain"])
+        if grid or native:
+            # Commit the selection before acquiring the chosen image or depth.
+            with (folder / "decisions.jsonl").open("a", encoding="utf-8") as log:
+                log.write(json.dumps(dict(decision, attempt=index + 1, view_id=action), allow_nan=False) + "\n")
+        row = episode.step(action, dvqf_phase=decision["selection_phase"] if native else None)
+        if grid or native:
+            row.update(selection_phase=decision["selection_phase"], predicted_gain=decision.get("predicted_gain"))
+            if native or method == "cvg25_dvqf":
+                row["dvqf_score"] = decision.get("dvqf_score")
         save_image(images / f"view_{action:03d}.png", episode.last_image)
         if rgbd:
             np.save(images / f"depth_{action:03d}.npy", source.last_depth, allow_pickle=False)
@@ -456,11 +501,14 @@ def run(args, camera=None):
              "T_camera_board": None if o.T_camera_board is None else o.T_camera_board.tolist(), "corner_ids": o.corner_ids.tolist(),
              "object_points": o.object_points.tolist(), "image_points": o.image_points.tolist()}
             for o in episode.observations]
-    if rgbd:
+    if solver == "cvg25":
         for entry, observation in zip(data, episode.observations):
             entry.update(reference_pixel=observation.reference_pixel.tolist(),
                          reference_depth_m=observation.reference_depth_m,
                          depth_file=f"images/depth_{observation.view.id:03d}.npy")
+    if native:
+        for entry in data:
+            entry["depth_file"] = f"images/depth_{entry['id']:03d}.npy"
     write_json(folder / "measurements.json", data)
     write_json(folder / "actions.json", [
         {"id": view.id, "q": view.q.tolist(), "T_base_gripper": view.T_base_gripper.tolist()}
@@ -477,7 +525,11 @@ def run(args, camera=None):
                    heldout_rmse_px=last["heldout_rmse_px"], K=K.tolist(),
                    T_gripper_camera=None if episode.X is None else episode.X.tolist(),
                    T_base_board=None if episode.Y is None else episode.Y.tolist())
-    if rgbd:
+    if native or method == "cvg25_dvqf":
+        summary.update(dvqf_upstream="Dec-twinkle/handeye_sim@32d081ca4bbdbd1fd9e0938bda8e6255778a9b96",
+                       dvqf_protocol="board-frame mean wrist command" if native else "same TCP grid, CVG25 solver",
+                       dvqf_frontend="ChArUco RGB-D" if native else "ChArUco RGB-D centre and history PnP")
+    if solver == "cvg25":
         summary.update(reference_point_base=source.base_reference.tolist(), reference_corner_id=BOARD_CENTER_ID,
                        depth_type="distance_to_image_plane", depth_unit="m",
                        depth_scale_optimizer="Nelder-Mead", depth_scale_initial=1.0,
@@ -508,7 +560,7 @@ def main():
         parser.error(str(exc))
     if args.backend == "isaac-live":
         from .isaac_scene import IsaacCamera
-        with IsaacCamera(headless=True, depth=solver == "cvg25") as camera:
+        with IsaacCamera(headless=True, depth=solver in ("cvg25", "dvqf")) as camera:
             run(args, camera)
     else:
         run(args)

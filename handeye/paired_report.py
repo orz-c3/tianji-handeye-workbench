@@ -11,11 +11,13 @@ import numpy as np
 from scipy.stats import spearmanr
 
 
-GRID_METHODS = ("cvg25_grid", "cvg25_nbv")
+from .experiment import DEFAULT_GRID_METHODS, GRID_METHODS
 LABELS = {
     "cvg25_grid": "CVG25 固定网格",
     "cvg25_nbv": "信息增益 NBV + CVG25",
     "crv2023": "CRV 2023",
+    "dvqf": "DVQF 板系多朝向",
+    "cvg25_dvqf": "DVQF 评分 + CVG25",
     "information": "信息增益 NBV + Park–Martin",
     "diversity": "位姿多样性 + Park–Martin",
     "random": "随机选点 + Park–Martin",
@@ -33,7 +35,7 @@ def load(path):
 
 
 def read_run(directory, method):
-    files = list(directory.glob(f"*_{method}/summary.json"))
+    files = [path for path in directory.glob(f"*_{method}/summary.json") if load(path)["method"] == method]
     if len(files) != 1:
         raise ValueError(f"Expected one completed {method} run in {directory}")
     folder = files[0].parent
@@ -61,8 +63,8 @@ def stats(data):
     return {"median": float(np.median(data)), "mean": float(np.mean(data)), "n": len(data)}
 
 
-def _grid_pair(runs, budget):
-    fixed, nbv = (runs[m] for m in GRID_METHODS)
+def _grid_pair(runs, budget, method):
+    fixed, nbv = runs["cvg25_grid"], runs[method]
     fixed_ids, nbv_ids = ([int(r["view_id"]) for r in run[2]] for run in (fixed, nbv))
     prefix = next((i for i, row in enumerate(nbv[2]) if row["selection_phase"] != "bootstrap"), budget)
     if fixed_ids[:prefix] != nbv_ids[:prefix]:
@@ -99,7 +101,7 @@ def _selected_gain(rows):
 
 def summarize(trial, config=None):
     config = config or {}
-    methods = list(config.get("methods", GRID_METHODS))
+    methods = list(config.get("methods", DEFAULT_GRID_METHODS))
     seeds = config.get("seeds")
     if seeds is None:
         seeds = sorted(int(d.name.removeprefix("seed_")) for d in (trial / "runs").glob("seed_*") if d.is_dir())
@@ -128,8 +130,13 @@ def summarize(trial, config=None):
             pair["valid_grid"] = runs["cvg25_grid"][0]["successes"]
         if "cvg25_nbv" in runs:
             pair.update(_selected_gain(runs["cvg25_nbv"][2]))
-        if set(GRID_METHODS) <= runs.keys():
-            pair["terminal_max_abs_X"] = _grid_pair(runs, budget)
+        if "cvg25_grid" in runs:
+            for variant in GRID_METHODS:
+                if variant in runs and variant != "cvg25_grid":
+                    terminal_diff = _grid_pair(runs, budget, variant)
+                    pair.setdefault("grid_terminal_max_abs_X", {})[variant] = terminal_diff
+                    if variant == "cvg25_nbv":
+                        pair["terminal_max_abs_X"] = terminal_diff
         curves = np.stack([run[1] for run in runs.values()])
         usable = np.isfinite(curves).all(axis=(0, 2))
         for method, (summary, values, _, folder) in runs.items():
@@ -152,7 +159,7 @@ def summarize(trial, config=None):
             entry["n"] = len(common)
             if len(methods) == 2:
                 entry["secondary_lower"] = dict(zip(METRICS, (common[:, 1] < common[:, 0]-1e-8).sum(axis=0).tolist()))
-                if tuple(methods) == GRID_METHODS:
+                if tuple(methods) == DEFAULT_GRID_METHODS:
                     entry["nbv_lower"] = entry["secondary_lower"]
             checkpoints[step+1] = entry
     means = np.array([[[p[m]["mean_error_over_common_steps"][k] for k in METRICS] for m in methods] for p in pairs],
@@ -384,12 +391,15 @@ def _write_report(trial, result, audit, config):
     grid_names = [LABELS[m] for m in methods if m in GRID_METHODS]
     if grid_names:
         scheme += f"{'、'.join(grid_names)}使用固定朝向的 48 点网格和 CVG25 求解器。"
-        if len(grid_names) == 2 and budget == 48:
+        if len(grid_names) >= 2 and "cvg25_grid" in methods and budget == 48:
             scheme += "已核对完整网格的最终有效观测和标定参数。"
+    if "dvqf" in methods:
+        scheme += ("DVQF 根据各历史帧对候选相机位姿的末端预测分歧和近邻惩罚，在线生成多朝向指令。"
+                   "与 CVG25 的整流程对比同时包含候选几何、初始化和求解器的差异。")
     if "crv2023" in methods:
         scheme += ("本实验台的 CRV 2023 采用三角形初始化，再从期望的板心像素与深度生成候选视点，"
                    "按七维 RGB-D 预测信息增益选点，用 CVG25 求解器估计手眼外参与深度倍率。")
-    park_methods = [LABELS[m] for m in methods if m not in (*GRID_METHODS, "crv2023")]
+    park_methods = [LABELS[m] for m in methods if m not in (*GRID_METHODS, "crv2023", "dvqf")]
     if park_methods:
         scheme += f"{'、'.join(park_methods)}使用多朝向机械臂视点及 Park–Martin 求解器。"
     source_text = f"{rounds} 组数据 · {source}" if rounds > 1 else source

@@ -14,7 +14,7 @@ import traceback
 
 from .capture_cvg25_pairs import COMPARISON_DESTINATION, DESTINATION, SEEDS
 from .cvg25_nbv import DEPTH_SIGMA_M, PIXEL_SIGMA_PX
-from .experiment import DEFAULT_RESULTS, GRID_METHODS, METHODS, RGBD_METHODS, ROOT, run
+from .experiment import DEFAULT_GRID_METHODS, DEFAULT_RESULTS, GRID_METHODS, METHODS, NBV_METHODS, RGBD_METHODS, ROOT, run
 from .kinematics import MODEL_ID, URDF_SHA256
 from .vision import cv2
 
@@ -34,7 +34,8 @@ def save_config(path, config):
 
 
 LABELS = {"cvg25_grid": "CVG25 固定网格", "cvg25_nbv": "NBV + CVG25", "information": "信息增益（NBV）",
-          "crv2023": "CRV 2023", "diversity": "位姿多样性", "random": "随机选点", "custom": "我的选点策略"}
+          "crv2023": "CRV 2023", "diversity": "位姿多样性", "random": "随机选点", "custom": "我的选点策略",
+          "dvqf": "DVQF 板系多朝向", "cvg25_dvqf": "DVQF 评分 + CVG25"}
 
 
 def saved_dataset_id(root):
@@ -104,7 +105,11 @@ def round_dataset(root, seed, methods, budget):
             any(v.get("role") == "observation" for v in data["views"])
             or ("crv2023" in data.get("methods", ()) and data.get("budget", 0) >= budget)):
         raise ValueError("CRV 2023 回放需要含该方法实际采图记录的图库，请选取对应实验或重新采图。")
-    if any(m not in RGBD_METHODS for m in methods) and (
+    if "dvqf" in methods:
+        native_views = [v for v in data["views"] if v.get("role") == "dvqf" and "image" in v]
+        if len(native_views) < budget:
+            raise ValueError("所选图库缺少 DVQF 在线生成的多朝向观测。请指定对应的 DVQF 采集目录或使用实时采图。")
+    if any(m in NBV_METHODS for m in methods) and (
             data.get("acquisition") != "method_comparison" or sum(2000 <= i < 3000 for i in ids) < budget):
         raise ValueError("所选图库缺少常规机械臂视点；请使用自动匹配图库，或用所选方法重新采图。")
     return directory
@@ -120,8 +125,10 @@ def observation_bank(output, methods, budget, seeds):
         recorded_budget = config.get("budget", 0)
         # Shorter fixed-grid schedules use different initialization commands.
         # A full 48-view grid has all frames for any shorter grid schedule.
-        short_replay = (set(methods) == {"crv2023"} or
-                        (recorded_budget == 48 and set(methods) <= set(RGBD_METHODS)))
+        prefix_methods = {"crv2023", "dvqf"}
+        if recorded_budget == 48:
+            prefix_methods.update(GRID_METHODS)
+        short_replay = set(methods) <= prefix_methods
         if (config.get("status") == "completed" and config.get("backend") == "isaac-live"
                 and set(methods).issubset(config["methods"])
                 and (recorded_budget == budget or (recorded_budget > budget and short_replay))
@@ -137,7 +144,7 @@ def experiment(args):
     budget = args.budget
     if not 1 <= budget <= 48:
         raise ValueError("每种方法的采图预算须为 1 到 48")
-    include_arm = any(m not in RGBD_METHODS for m in methods)
+    include_arm = any(m in NBV_METHODS for m in methods)
     isaac = Path(os.environ.get("ISAAC_SIM_PATH", "D:/Isaac/Sim")).resolve()
     if args.backend == "isaac-live" and not (isaac / "python.bat").is_file():
         raise FileNotFoundError(f"找不到 Isaac Sim 的 python.bat，请检查 ISAAC_SIM_PATH：{isaac}")
@@ -147,7 +154,7 @@ def experiment(args):
     if args.backend == "replay":
         if args.captures:
             replay_root = args.captures.resolve()
-        elif "crv2023" in methods:
+        elif "crv2023" in methods or "dvqf" in methods:
             replay_root = observation_bank(args.output, methods, budget, getattr(args, "seeds", None))
         else:
             replay_root = (COMPARISON_DESTINATION if include_arm else DESTINATION).resolve()
@@ -167,7 +174,8 @@ def experiment(args):
                   capture_root=str(capture_root) if capture_root else None, seeds=seeds, methods=methods,
                   budget=budget, heldout_per_seed=6, model_id=MODEL_ID, urdf_sha256=URDF_SHA256,
                   sigma_pixel_px=PIXEL_SIGMA_PX, sigma_axial_depth_m=DEPTH_SIGMA_M,
-                  solvers={m:("CVG25 Nelder-Mead + SVD" if m in RGBD_METHODS else "Park-Martin") for m in methods},
+                  solvers={m:("AX=XB + nonlinear refinement" if m == "dvqf" else
+                              "CVG25 Nelder-Mead + SVD" if m in RGBD_METHODS else "Park-Martin") for m in methods},
                   depth_scale_initial=1.0,
                   python=platform.python_version(), opencv=cv2.__version__, run_folders={},
                   source_sha256={}, manifests_sha256={})
@@ -177,11 +185,17 @@ def experiment(args):
         from .paired_report import generate_report
         import matplotlib.pyplot  # Check the desktop plotting runtime before starting Isaac.
         config["packages"] = {name:version(name) for name in ("numpy","scipy","matplotlib","Pillow")}
-        method_sources = ["crv2023"] if "crv2023" in methods else []
+        method_sources = (["crv2023"] if "crv2023" in methods else []) + (
+            ["dvqf"] if {"dvqf", "cvg25_dvqf"}.intersection(methods) else [])
+        if "dvqf" in methods:
+            method_sources.append("dvqf_observations")
+        if "cvg25_dvqf" in methods:
+            method_sources.append("dvqf_grid")
         for name in ("paired_experiment","experiment","cvg25","cvg25_views","cvg25_nbv",*method_sources,"vision","kinematics","capture_selected",
                      "policies","model_geometry","isaac_scene","capture_cvg25_pairs","cvg25_gain_audit","paired_report"):
             config["source_sha256"][name] = sha256(Path(__file__).with_name(name+".py").read_bytes()).hexdigest()
-        selected_live = args.backend == "isaac-live" and (set(methods) != set(GRID_METHODS) or budget < 48)
+        selected_live = args.backend == "isaac-live" and (not set(methods) <= set(GRID_METHODS)
+                                                         or budget < 48 or len(methods) == 1)
         if args.backend == "isaac-live":
             version_file = isaac / "VERSION"
             if version_file.is_file():
@@ -205,7 +219,8 @@ def experiment(args):
                     progress(f"{group}{LABELS[method]} · 预算 {budget}")
                     output = trial/"runs"/f"seed_{seed}"
                     if selected_live:
-                        summaries = list(output.glob(f"*_{method}/summary.json"))
+                        summaries = [s for s in output.glob(f"*_{method}/summary.json")
+                                     if json.loads(s.read_text(encoding="utf-8"))["method"] == method]
                         if len(summaries) != 1:
                             raise RuntimeError(f"第 {index} 轮的 {LABELS[method]} 实时结果缺失或重复")
                         directory = summaries[0].parent
@@ -237,7 +252,7 @@ def experiment(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend", choices=("isaac-live","replay","pinhole"), default="isaac-live")
-    parser.add_argument("--methods", choices=METHODS, nargs="+", default=GRID_METHODS)
+    parser.add_argument("--methods", choices=METHODS, nargs="+", default=DEFAULT_GRID_METHODS)
     parser.add_argument("--budget", type=int, default=48)
     parser.add_argument("--seeds", nargs="+", type=int, help=argparse.SUPPRESS)  # Legacy batch commands.
     parser.add_argument("--captures", type=Path, help="Saved bank containing seed_N subdirectories (replay)")

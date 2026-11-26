@@ -20,7 +20,7 @@ def main():
     group.add_argument("--methods", nargs="+", choices=METHODS)
     group.add_argument("--policies", nargs="+", choices=NBV_METHODS, help="Legacy list of view policies")
     p.add_argument("--seeds", type=int, nargs="+", default=[7, 42, 2023])
-    p.add_argument("--budget", type=int, help="Default: 48 for all-grid comparisons, 12 otherwise")
+    p.add_argument("--budget", type=int, help="Default: 48 for RGB-D comparisons, 12 otherwise")
     p.add_argument("--scene-seed", type=int, default=2023)
     p.add_argument("--output", type=Path, default=ROOT / "benchmarks" / "tianji")
     args = p.parse_args()
@@ -28,10 +28,11 @@ def main():
         p.error("--methods specifies complete methods; omit --solver.")
     selections = args.methods or args.policies or ["random", "diversity", "information"]
     grid_methods = set(RGBD_METHODS)
+    rgbd_methods = grid_methods | {"dvqf"}
     if args.budget is None:
-        args.budget = 48 if set(selections) <= grid_methods else 12
-    if args.paired_captures and (args.backend == "pinhole" or not set(selections) <= grid_methods):
-        p.error("--paired-captures requires replay of CVG25 grid methods")
+        args.budget = 48 if set(selections) <= rgbd_methods else 12
+    if args.paired_captures and (args.backend == "pinhole" or not set(selections) <= rgbd_methods):
+        p.error("--paired-captures requires replay of recorded RGB-D methods")
     legacy = args.solver is not None or args.policies is not None
     dest = args.output / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     args.output = dest

@@ -19,6 +19,8 @@ METRICS = {
 METHOD_NAMES = {
     "cvg25_grid": "CVG25（固定网格 RGB-D）",
     "cvg25_nbv": "信息增益 NBV + CVG25（RGB-D）",
+    "dvqf": "DVQF（板系多朝向）",
+    "cvg25_dvqf": "DVQF 评分 + CVG25（固定网格）",
     "crv2023": "CRV 2023",
     "information": "信息增益（NBV）", "diversity": "位姿多样性",
     "random": "随机选点", "custom": "我的选点策略",
@@ -163,6 +165,9 @@ class _RunPanel(ttk.Frame):
         reduction = _number(row.get("heldout_reduction_px"))
         if gain is not None:
             details.append(f"预测增益 {gain:.3g}")
+        dvqf_score = _number(row.get("dvqf_score"))
+        if dvqf_score is not None:
+            details.append(f"DVQF 评分 {dvqf_score:.4g}")
         if reduction is not None:
             details.append(f"留出 RMSE 降幅 {reduction:+.3f} px")
         self.detail.set("  ·  ".join(filter(None, details)))

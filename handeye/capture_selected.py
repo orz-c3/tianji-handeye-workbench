@@ -30,7 +30,7 @@ class RoundCamera:
         self.budget = budget
         # Build exactly the command catalogue used by experiment.run. Only arm methods
         # need the variable-orientation candidate generator.
-        for grid in dict.fromkeys(method in RGBD_METHODS for method in methods):
+        for grid in dict.fromkeys(method in RGBD_METHODS or method == "dvqf" for method in methods):
             layout = CameraSource("pinhole", directory, seed, grid=grid, comparison=True, depth=True)
             self.holdouts = layout.fixed_test_ids
             self.reference = layout.base_reference
@@ -51,7 +51,7 @@ class RoundCamera:
     def register_observation_views(self, views):
         """Record the entire generated pool so offline scoring sees the same alternatives."""
         for view in views:
-            if view.id < 3000:
+            if not 3000 <= view.id < 10000:
                 raise ValueError(f"Observation candidate overlaps a reserved view ID: {view.id}")
             if self.ids_by_q.get(tuple(view.q)) in self.holdouts:
                 raise ValueError(f"Observation candidate {view.id} duplicates a held-out command")
@@ -69,6 +69,12 @@ class RoundCamera:
             raise ValueError(f"Command for view {view.id} differs from its registered pose")
 
     def acquire_view(self, view):
+        if view.id >= 10000 and "dvqf" in self.methods and view.id not in self.rows:
+            if self.ids_by_q.get(tuple(view.q)) in self.holdouts:
+                raise ValueError(f"DVQF command {view.id} duplicates a held-out command")
+            self.rows[view.id] = dict(id=view.id, role="dvqf", q=view.q.tolist(),
+                                      T_base_gripper=view.T_base_gripper.tolist())
+            self.ids_by_q.setdefault(tuple(view.q), view.id)
         self._check_view(view)
         return self._acquire(view.id)
 

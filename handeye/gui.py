@@ -20,6 +20,8 @@ from .playback import PlaybackView
 METHODS = {
     "cvg25_grid": "CVG25（固定网格 RGB-D）",
     "cvg25_nbv": "信息增益 NBV + CVG25（RGB-D）",
+    "dvqf": "DVQF（板系多朝向）",
+    "cvg25_dvqf": "DVQF 评分 + CVG25（固定网格）",
     "crv2023": "CRV 2023",
     "information": "信息增益 NBV + Park–Martin",
     "diversity": "位姿多样性 + Park–Martin",
