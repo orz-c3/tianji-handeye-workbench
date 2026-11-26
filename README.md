@@ -1,5 +1,21 @@
 # 天机 M6 主动手眼标定实验台
 
+## DVQF 与 CVG25 对比怎么跑
+
+在桌面实验台保留默认的「CVG25（固定网格 RGB-D）」和「信息增益 NBV + CVG25（RGB-D）」，在「第三方法」中选择要对比的 DVQF 模式。
+
+| 实验问题 | 第三栏选项 | 采图与评分 |
+| --- | --- | --- |
+| 让 DVQF 自己决定相机从哪里、以什么朝向看板，整套标定效果如何？ | **DVQF（板系多朝向）** · `dvqf` | 选「Isaac 实时采图」。每个候选都在标定板坐标系中定义。各历史帧分别预测到达该候选所需的手腕位姿，按预测的分散度和近邻惩罚评分，再执行得分最高的可达候选的平均手腕位姿。三种方法共用本轮的独立测试图。 |
+| 给三种方法相同的图像和 CVG25 求解器，哪种选点顺序更快达到目标精度？ | **DVQF 评分 + CVG25（固定网格）** · `cvg25_dvqf` | 三组共用初始化和 48 个固定朝向的网格点。取得初值后分别按固定顺序、信息增益和 DVQF 评分选择下一点。使用已有完整 48 点 RGB-D 图库可直接回放。 |
+
+下面两条命令分别运行上述两组对比，每种方法 48 拍。第一条用 Isaac 重新采图。第二条读取本机已有的网格图库，也可在命令末尾加 `--captures` 并指定图库目录。回放完整 DVQF 时，需使用保存了该方法实际手腕指令和对应 RGB-D 图像的采集记录。[板系候选、评分与手眼求解](handeye/dvqf.py) · [固定网格评分](handeye/dvqf_grid.py)
+
+```powershell
+python -m handeye.paired_experiment --backend isaac-live --methods cvg25_grid cvg25_nbv dvqf --budget 48
+python -m handeye.paired_experiment --backend replay --methods cvg25_grid cvg25_nbv cvg25_dvqf --budget 48
+```
+
 ## CRV 2023 与两条 CVG25 基线的实验结果
 
 三种方法共用 CVG25 求解器。CRV 2023 是本台架的 RGB-D 适配。它在初始化时选取三个尽量分散的有效点，随后根据希望板心出现在画面中的位置和深度生成候选拍摄位姿，再用与 NBV + CVG25 相同的七维信息增益选点。
@@ -140,6 +156,8 @@ python -m handeye.paired_experiment --backend replay --methods cvg25_grid cvg25_
 | CVG25（固定网格 RGB-D） | 拍摄前确定笛卡尔网格与工具朝向，按预排顺序拍完全部位置 | 从中心像素和同步轴向深度恢复三维点，结合已知基座参考点及 TCP 位姿配准，估计外参和深度倍率 |
 | 信息增益 NBV + CVG25（RGB-D） | 共用固定组的起始顺序，取得初始解后按 RGB-D 联合信息增益逐点决定下一张，在同一网格内拍完 | 与固定组共用 CVG25 的中心角点检测、Nelder–Mead 深度倍率搜索和 SVD 三维配准 |
 | CRV 2023（本台架 RGB-D 适配） | 首拍 1000，再选长基线和大三角形。首次可解后由期望板心像素与深度生成一批可达固定朝向 TCP 位姿，逐拍在这批候选中选信息增益最高者 | 与前两组共用 CVG25 求解器，与 NBV + CVG25 共用七维评分 |
+| DVQF（板系多朝向） | 从指定起姿和绕腕部两轴的转动初始化。取得至少五帧有效观测后，从四层板系候选中评分选点，执行历史帧预测出的平均手腕位姿 | 同步 TCP 与每帧板位姿，双四元数求手眼初值，再最小化板上各角点在基座系中的跨帧偏差 |
+| DVQF 评分 + CVG25（固定网格） | 同一初始化后，将剩余网格位姿转换到板系，用 DVQF 评分决定下一个网格编号 | 复用网格图、中心角点和 CVG25 求解器 |
 
 <details>
 <summary>CRV 2023 的输入、选点和反馈</summary>
@@ -202,7 +220,7 @@ CVG25 的 `images/depth_*.npy` 是与 RGB 图同分辨率的原始轴向深度�
 | 文献 | 在本实验台可改的部分 |
 | --- | --- |
 | CRV 2023，*Next-Best-View Selection for Robot Eye-in-Hand Calibration* | 论文按手眼和板位姿的 12 维联合熵降选点。本项目的 RGB-D NBV 把这个思路用于手眼外参和深度倍率的 7 维联合熵降。原有 Park–Martin 基线按消去板位姿后的手眼边际信息选点。[论文](https://doi.org/10.1109/CRV60082.2023.00028) |
-| *The Visual Computer* 2023，*Active hand-eye calibration via online accuracy-driven next-best-view selection* | 可在策略中实现论文的在线离散视点质量场，结合不确定度与机械臂姿态多样性，按每次新增观测更新。期刊卷期为 2023 年，在线发表于 2022 年。[DOI](https://doi.org/10.1007/s00371-021-02336-7) |
+| *The Visual Computer* 2023，*Active hand-eye calibration via online accuracy-driven next-best-view selection* | `dvqf` 移植作者实机 RGB-D 入口的评分和平均手腕指令，并适配天机的初始化、ChArUco 和求解。`cvg25_dvqf` 把同一评分用于固定网格三方对照。[作者代码](https://github.com/Dec-twinkle/handeye_sim/blob/32d081ca4bbdbd1fd9e0938bda8e6255778a9b96/auto/auto_handeye_real_world_depth2.py) · [DOI](https://doi.org/10.1007/s00371-021-02336-7) |
 | *Advanced Engineering Informatics* 2025，*A data-efficient and general-purpose hand–eye calibration method for robotic systems using next best view* | 使用相同初始化、留出视点和采图预算对比数据效率，按累计帧数绘制精度曲线。论文对应的方法可作为独立策略加入。[DOI](https://doi.org/10.1016/j.aei.2025.103432) |
 | *Industrial Robot* 2026，*NBP-CalibDRL* | 论文包含聚类初始化、DRL 视距调整与价值学习。这里提供固定候选池的离散选点环境和动作掩码；选择动作可以改变相机位置、朝向和距板距离。精确复现其动作定义、网络和训练流程属于后续算法工作。期刊卷期为 2026 年，在线发表于 2025 年。[DOI](https://doi.org/10.1108/IR-12-2024-0556) |
 
