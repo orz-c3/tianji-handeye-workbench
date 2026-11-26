@@ -1,0 +1,470 @@
+"""Run a budgeted, closed-loop eye-in-hand calibration experiment.
+
+An action is one reachable joint configuration. Each acquisition delivers its
+own wrist frame (RGB or RGB-D). Hold-out frames are processed after acquisition.
+"""
+import argparse
+import csv
+import importlib
+import json
+from dataclasses import replace
+from datetime import datetime
+from hashlib import sha256
+from pathlib import Path
+
+import numpy as np
+from .vision import (BOARD_CENTER_ID, BOARD_SIZE_M, IMAGE_SIZE, K, cv2, detect_board,
+                     board_from_corners, detect_corners, estimate_handeye, pose_error,
+                     render_board, render_board_depth)
+from .cvg25 import fit_rgbd
+from .policies import Candidate, Observation, State, diverse_view, information_view, project, random_view
+from .kinematics import MODEL_ID, URDF_SHA256
+from .model_geometry import APPEARANCE_PATH
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_DATA = ROOT / "datasets" / "tianji_full_body_rgbd"
+GRID_DATA = ROOT / "datasets" / "tianji_cvg25_grid_rgbd"
+NBV_METHODS = ("information", "random", "diversity", "custom")
+GRID_METHODS = ("cvg25_grid", "cvg25_nbv")
+METHODS = (*NBV_METHODS, *GRID_METHODS)
+DEFAULT_RESULTS = ROOT / "results" / "tianji"
+BOOTSTRAP = 5
+HOLDOUT = 6
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+
+
+def default_budget(method):
+    return 48 if method in GRID_METHODS else 12
+
+
+class CameraSource:
+    def __init__(self, backend, dataset, scene_seed, camera=None, depth=False, grid=False, comparison=False):
+        from .kinematics import RobotModel, T_FLANGE_CAMERA, T_BASE_BOARD
+        self.camera = camera
+        self.depth_enabled = depth
+        self.last_depth = None
+        self.dataset = Path(dataset)
+        manifest = self.dataset / "manifest.json"
+        if backend == "auto":
+            backend = "replay" if manifest.is_file() else "pinhole"
+        self.backend = backend
+        self.appearance = None
+        self.appearance_sha256 = None
+        self.seed = scene_seed
+        self.robot = RobotModel()
+        self.grid_views = []
+        self.fixed_test_ids = None
+        if backend == "replay":
+            data = json.loads(manifest.read_text(encoding="utf-8-sig"))
+            if data.get("model_id") != MODEL_ID or data.get("urdf_sha256") != URDF_SHA256:
+                raise ValueError(f"Replay data in {self.dataset} does not match the active Tianji URDF")
+            self.appearance = data.get("appearance")
+            self.appearance_sha256 = data.get("appearance_urdf_sha256")
+            combined = data.get("acquisition") == "method_comparison"
+            if not combined and (data.get("acquisition") == "cvg25_grid") != grid:
+                raise ValueError("CVG25 两种选点方法共用 RGB-D 网格数据，其他方法使用常规视点数据。请检查 --dataset。")
+            self.images = {}
+            self.depths = {}
+            self.measured_poses = {}
+            if depth:
+                if (data.get("depth_type") != "distance_to_image_plane" or data.get("depth_unit") != "m"
+                        or "reference_point_base" not in data
+                        or any("image" in v and "depth" not in v for v in data["views"])):
+                    raise ValueError("CVG25 需要每帧同步的轴向深度（米）及板中心基座坐标，请选择天机 RGB-D 数据集。")
+                self.base_reference = np.asarray(data["reference_point_base"], dtype=float)
+                if self.base_reference.shape != (3,) or not np.isfinite(self.base_reference).all():
+                    raise ValueError("Invalid reference_point_base in RGB-D manifest")
+            self.views = []
+            if combined:
+                self.fixed_test_ids = data["holdout_ids"]
+            for v in data["views"]:
+                view = Candidate(int(v["id"]), np.array(v["q"]), np.array(v["T_base_gripper"]))
+                if combined and ((grid and view.id >= 2000) or (not grid and 1000 <= view.id < 2000)):
+                    continue
+                if grid and view.id >= 1000:
+                    self.grid_views.append(view)
+                else:
+                    self.views.append(view)
+                if "image" in v:
+                    self.images[view.id] = self.dataset / v["image"]
+                    if depth:
+                        self.depths[view.id] = self.dataset / v["depth"]
+                    if "T_measured" in v:
+                        self.measured_poses[view.id] = np.array(v["T_measured"])
+            truth = json.loads((self.dataset / "truth.json").read_text(encoding="utf-8-sig"))
+            self.truth = np.array(truth["T_gripper_camera"])
+            self.board = np.array(truth["T_base_board"])
+            self.label = "Isaac RTX replay"
+        else:
+            if camera is not None:
+                self.appearance = APPEARANCE_PATH.name
+                self.appearance_sha256 = sha256(APPEARANCE_PATH.read_bytes()).hexdigest()
+            if depth:
+                # Known fixture centre, supplied to point registration in base coordinates.
+                centre = [BOARD_SIZE_M[0] / 2, BOARD_SIZE_M[1] / 2, 0., 1.]
+                self.base_reference = (T_BASE_BOARD @ centre)[:3]
+            self.truth, self.board = (T_FLANGE_CAMERA, T_BASE_BOARD) if camera is None else camera.truth()
+            self.views = [Candidate(i, q, self.robot.flange(q)) for i, q in
+                          enumerate(self.robot.candidates(count=40, seed=scene_seed))]
+            if comparison:
+                self.fixed_test_ids = np.random.default_rng(scene_seed).permutation(40)[:HOLDOUT].tolist()
+                self.views = [self.views[i] for i in self.fixed_test_ids]
+                if not grid:
+                    poses = self.robot.candidates(count=48, seed=np.random.SeedSequence([scene_seed, 8317]))
+                    self.views.extend(Candidate(2000+i, q, self.robot.flange(q)) for i, q in enumerate(poses))
+            if grid:
+                from .cvg25_views import grid_views
+                self.grid_views = grid_views(self.robot)
+            self.label = "Isaac RTX live" if camera else "Pinhole simulation"
+        all_views = [*self.views, *self.grid_views]
+        if len({v.id for v in all_views}) != len(all_views):
+            raise ValueError("Duplicate view ID in dataset")
+        if grid and (not self.grid_views or len(self.views) < HOLDOUT):
+            raise ValueError("缺少固定网格数据或独立测试视点。")
+
+    def capture(self, view):
+        if self.backend == "replay":
+            if view.id not in self.images:
+                raise ValueError(f"这份实时采图记录没有拍摄视点 {view.id}。按原配置复算，或选用完整图库。")
+            if self.depth_enabled:
+                self.last_depth = np.load(self.depths[view.id], allow_pickle=False)
+            raw = np.fromfile(self.images[view.id], dtype=np.uint8)
+            bgr = cv2.imdecode(raw, cv2.IMREAD_COLOR)
+            if bgr is None:
+                raise OSError(f"Cannot decode {self.images[view.id]}")
+            if view.id in self.measured_poses:
+                view = Candidate(view.id, view.q, self.measured_poses[view.id])
+            return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), view
+        if self.camera is not None:
+            image, pose = self.camera.acquire(view.q)
+            if self.depth_enabled:
+                self.last_depth = self.camera.last_depth
+            return image, Candidate(view.id, view.q, pose)
+        rng = np.random.default_rng([self.seed, view.id])
+        board_in_camera = np.linalg.inv(view.T_base_gripper @ self.truth) @ self.board
+        if self.depth_enabled:
+            self.last_depth = render_board_depth(board_in_camera)
+        return render_board(board_in_camera, rng=rng), view
+
+
+def measure(view, image):
+    d = detect_board(image)
+    return Observation(view, d.T_camera_board, d.object_points, d.image_points, d.corner_ids, d.reprojection_rmse_px)
+
+
+def board_pose(grips, X, boards):
+    poses = grips @ X @ boards
+    u, _, vt = np.linalg.svd(poses[:, :3, :3].sum(axis=0))
+    u[:, -1] *= np.linalg.det(u @ vt)
+    Y = np.eye(4)
+    Y[:3, :3] = u @ vt
+    Y[:3, 3] = poses[:, :3, 3].mean(axis=0)
+    return Y
+
+
+def fit(observations):
+    grips = np.stack([o.view.T_base_gripper for o in observations])
+    boards = np.stack([o.T_camera_board for o in observations])
+    X = estimate_handeye(grips, boards)
+    return X, board_pose(grips, X, boards)
+
+
+def measure_center(obs, depth):
+    center = obs.image_points[obs.corner_ids == BOARD_CENTER_ID]
+    if not len(center):
+        raise ValueError("未检测到板中心角点 ID 17")
+    if depth is None or depth.shape != IMAGE_SIZE[::-1]:
+        raise ValueError("缺少与 RGB 同分辨率的同步深度图")
+    u, v = np.rint(center[0]).astype(int)
+    if not (0 <= u < depth.shape[1] and 0 <= v < depth.shape[0]):
+        raise ValueError("板中心角点超出深度图范围")
+    z = float(depth[v, u])
+    if not np.isfinite(z) or z <= 0:
+        raise ValueError("板中心像素的轴向深度无效")
+    return replace(obs, reference_pixel=center[0].copy(), reference_depth_m=z)
+
+
+def measure_grid(view, image, depth):
+    obj, uv, ids = detect_corners(image)
+    obs = measure_center(Observation(view, None, obj, uv, ids, None), depth)
+    # PnP supplies a board pose solely for the shared reprojection metric.
+    try:
+        detected = board_from_corners(obj, uv, ids)
+    except ValueError:
+        return obs
+    return replace(obs, T_camera_board=detected.T_camera_board, reprojection_rmse_px=detected.reprojection_rmse_px)
+
+
+def reprojection_rmse(observations, X, Y):
+    residuals = []
+    for o in observations:
+        uv, depth = project(o.view.T_base_gripper, X, Y, o.object_points)
+        if (depth <= 0).any():
+            return None
+        residuals.extend(np.sum((uv - o.image_points) ** 2, axis=1))
+    return float(np.sqrt(np.mean(residuals))) if residuals else None
+
+
+class Episode:
+    """A discrete, nonrepeating action space; failures consume one acquisition."""
+    def __init__(self, source, budget, seed, solver="park"):
+        self.source = source
+        self.solver = solver
+        self.depth_scale = self.registration_rmse_m = None
+        permutation = np.random.default_rng(seed).permutation(len(source.views))
+        self.test = [source.views[i] for i in permutation[:HOLDOUT]]
+        pool = source.grid_views or [source.views[i] for i in permutation[HOLDOUT:]]
+        if getattr(source, "fixed_test_ids", None) is not None:
+            by_id = {v.id:v for v in source.views}
+            self.test = [by_id[i] for i in source.fixed_test_ids]
+            train_views = [view for view in source.views if view.id not in source.fixed_test_ids]
+            pool = source.grid_views or [train_views[i] for i in np.random.default_rng(seed).permutation(len(train_views))]
+        self.pool = {view.id: view for view in pool}
+        if not 1 <= budget <= len(self.pool):
+            raise ValueError(f"Budget must be in [1, {len(self.pool)}]")
+        self.budget = budget
+        self.observations = []
+        self.attempts = []
+        self.estimates = []
+        self.acquired_views = []
+        self.X = self.Y = None
+        self.last_image = None
+
+    def state(self):
+        if self.X is None:
+            raise ValueError("Insufficient independent measurements for a policy decision")
+        return State(tuple(self.observations), tuple(self.pool.values()), self.X.copy(), self.Y.copy(),
+                     self.budget - len(self.attempts))
+
+    def step(self, action):
+        if len(self.attempts) >= self.budget:
+            raise ValueError("Acquisition budget exhausted")
+        if not isinstance(action, (int, np.integer)) or action not in self.pool:
+            raise ValueError(f"Choose an available view ID; received {action!r}")
+        image, view = self.source.capture(self.pool.pop(action))
+        self.acquired_views.append(view)
+        self.last_image = image
+        record = {"attempt": len(self.attempts) + 1, "view_id": view.id, "success": False, "fit_updated": False,
+                  "corners": 0, "pnp_rmse_px": None, "reason": ""}
+        try:
+            if self.source.grid_views:
+                obs = measure_grid(view, image, self.source.last_depth)
+            else:
+                obs = measure(view, image)
+            record.update(corners=len(obs.corner_ids), pnp_rmse_px=obs.reprojection_rmse_px)
+            if self.solver == "cvg25" and not self.source.grid_views:
+                obs = measure_center(obs, self.source.last_depth)
+        except ValueError as exc:
+            record["reason"] = str(exc)
+        else:
+            self.observations.append(obs)
+            record["success"] = True
+            if len(self.observations) >= 3:
+                try:
+                    if self.solver == "cvg25":
+                        grips = np.stack([o.view.T_base_gripper for o in self.observations])
+                        if self.source.grid_views and self.X is None:
+                            # Actual TCP poses have small FK/IK round-off even on a straight grid line.
+                            tool_points = np.einsum("nji,nj->ni", grips[:, :3, :3],
+                                                    self.source.base_reference - grips[:, :3, 3])
+                            spread = np.linalg.svd(tool_points - tool_points.mean(axis=0), compute_uv=False)
+                            if spread[1] / np.sqrt(len(grips)) <= 1e-4:
+                                raise ValueError("等待非共线的有效网格点对")
+                        X, scale, rmse = fit_rgbd(grips, [o.reference_pixel for o in self.observations],
+                                                 [o.reference_depth_m for o in self.observations],
+                                                 self.source.base_reference, K)
+                        posed = [o for o in self.observations if o.T_camera_board is not None]
+                        if posed:
+                            self.Y = board_pose(np.stack([o.view.T_base_gripper for o in posed]), X,
+                                                np.stack([o.T_camera_board for o in posed]))
+                        self.X, self.depth_scale, self.registration_rmse_m = X, scale, rmse
+                    else:
+                        self.X, self.Y = fit(self.observations)
+                    record["fit_updated"] = True
+                except ValueError as exc:
+                    record["reason"] = str(exc)
+        self.attempts.append(record)
+        self.estimates.append(None if self.X is None else (self.X.copy(), None if self.Y is None else self.Y.copy()))
+        return record
+
+
+def policy_named(name):
+    if name == "custom":
+        return importlib.import_module("my_policy").select_next
+    return {"random": random_view, "diversity": diverse_view, "information": information_view}[name]
+
+
+def resolve_method(args):
+    """Interpret the independent method selector and explicit legacy CLI combinations."""
+    method = getattr(args, "method", None)
+    policy = getattr(args, "policy", None)
+    solver = getattr(args, "solver", None)
+    if method and (policy or solver):
+        raise ValueError("--method 已指定完整实验方法，不能同时指定 --policy 或 --solver。")
+    if method == "cvg25_nbv":
+        return method, "rgbd_joint_information", "cvg25"
+    if method == "cvg25_grid" or (method is None and solver == "cvg25" and not policy):
+        return "cvg25_grid", "fixed_grid", "cvg25"
+    if solver == "cvg25":
+        return "legacy_mixed", policy, solver
+    name = method or policy or "information"
+    if name not in NBV_METHODS:
+        raise ValueError(f"Unknown method {name!r}")
+    return name, name, "park"
+
+
+def save_image(path, image):
+    if image.ndim == 3:
+        image = cv2.cvtColor(image, cv2.COLOR_RGB2BGR)
+    ok, encoded = cv2.imencode(".png", image)
+    if not ok:
+        raise OSError(f"Cannot encode image for {path}")
+    encoded.tofile(path)
+
+
+def run(args, camera=None):
+    method, policy_name, solver = resolve_method(args)
+    grid = method in GRID_METHODS
+    budget = args.budget if args.budget is not None else default_budget(method)
+    rgbd = solver == "cvg25"
+    dataset = args.dataset or (GRID_DATA if grid else DEFAULT_DATA)
+    source = CameraSource(args.backend, dataset, args.scene_seed, camera, depth=rgbd, grid=grid,
+                          comparison=getattr(args, "comparison", False))
+    episode = Episode(source, budget, args.seed, solver)
+    if grid:
+        from .cvg25_views import grid_order
+        planned_ids = grid_order(source.grid_views, budget)
+        if method == "cvg25_nbv":
+            from .cvg25_nbv import select_rgbd_view
+    else:
+        policy = policy_named(policy_name)
+    rng = np.random.default_rng([args.seed, 571])
+    folder = args.output / (datetime.now().strftime("%Y%m%d_%H%M%S_%f") + "_" + method)
+    images = folder / "images"
+    images.mkdir(parents=True, exist_ok=False)
+    print(f"Backend: {source.label}; output: {folder}", flush=True)
+    if method == "cvg25_grid":
+        write_json(folder / "acquisition_plan.json", {
+            "policy": policy_name, "views": [
+                {"id": i, "T_base_gripper": episode.pool[i].T_base_gripper.tolist(),
+                 "q": episode.pool[i].q.tolist()} for i in planned_ids]})
+    for index in range(budget):
+        if grid:
+            if method == "cvg25_nbv" and episode.X is not None:
+                action, decision = select_rgbd_view(episode.pool.values(), episode.observations,
+                                                    episode.X, episode.depth_scale, source.base_reference, K)
+            else:
+                action = planned_ids[index]
+                decision = {"selection_phase": "bootstrap" if episode.X is None else "fixed_grid",
+                            "predicted_gain": None, "candidate_scores": []}
+            # Commit the selection while the chosen image/depth is still unobserved.
+            with (folder / "decisions.jsonl").open("a", encoding="utf-8") as log:
+                log.write(json.dumps(dict(decision, attempt=index + 1, view_id=action), allow_nan=False) + "\n")
+        elif len(episode.observations) < BOOTSTRAP or episode.X is None:
+            action = next(iter(episode.pool))
+        else:
+            action = policy(episode.state(), rng)
+        row = episode.step(action)
+        if grid:
+            row.update(selection_phase=decision["selection_phase"], predicted_gain=decision["predicted_gain"])
+        save_image(images / f"view_{action:03d}.png", episode.last_image)
+        if rgbd:
+            np.save(images / f"depth_{action:03d}.npy", source.last_depth, allow_pickle=False)
+        if getattr(args, "progress_json", False):
+            print("FRAME " + json.dumps(dict(row, budget=budget, q=episode.acquired_views[-1].q.tolist())), flush=True)
+        else:
+            print(f"Acquisition {row['attempt']}/{budget}, view {action}, {row['corners']} corners", flush=True)
+
+    # Evaluation starts only after the final action, so even live evaluation poses
+    # cannot affect the controller or its sequential observation stream.
+    tested, failed_test = [], []
+    for candidate in episode.test:
+        image, view = source.capture(candidate)
+        try:
+            tested.append(measure(view, image))
+        except ValueError as exc:
+            failed_test.append({"id": view.id, "reason": str(exc)})
+    previous_rmse = None
+    for row, estimate in zip(episode.attempts, episode.estimates):
+        row.update(heldout_rmse_px=None, translation_mm=None, rotation_deg=None)
+        if estimate is not None:
+            X, Y = estimate
+            error_mm, error_deg = pose_error(X, source.truth)
+            row.update(heldout_rmse_px=reprojection_rmse(tested, X, Y) if Y is not None else None,
+                       translation_mm=error_mm, rotation_deg=error_deg)
+        if grid:
+            current_rmse = row["heldout_rmse_px"]
+            row["heldout_reduction_px"] = (previous_rmse - current_rmse
+                                           if previous_rmse is not None and current_rmse is not None else None)
+            previous_rmse = current_rmse
+    with (folder / "curve.csv").open("w", newline="", encoding="utf-8") as csvfile:
+        writer = csv.DictWriter(csvfile, fieldnames=episode.attempts[0])
+        writer.writeheader()
+        writer.writerows(episode.attempts)
+    data = [{"id": o.view.id, "q": o.view.q.tolist(), "T_base_gripper": o.view.T_base_gripper.tolist(),
+             "T_camera_board": None if o.T_camera_board is None else o.T_camera_board.tolist(), "corner_ids": o.corner_ids.tolist(),
+             "object_points": o.object_points.tolist(), "image_points": o.image_points.tolist()}
+            for o in episode.observations]
+    if rgbd:
+        for entry, observation in zip(data, episode.observations):
+            entry.update(reference_pixel=observation.reference_pixel.tolist(),
+                         reference_depth_m=observation.reference_depth_m,
+                         depth_file=f"images/depth_{observation.view.id:03d}.npy")
+    write_json(folder / "measurements.json", data)
+    write_json(folder / "actions.json", [
+        {"id": view.id, "q": view.q.tolist(), "T_base_gripper": view.T_base_gripper.tolist()}
+        for view in episode.acquired_views
+    ])
+    last = episode.attempts[-1]
+    summary = dict(model_id=MODEL_ID, urdf_sha256=URDF_SHA256, base_frame="Link_Base",
+                   appearance=source.appearance, appearance_urdf_sha256=source.appearance_sha256,
+                   gripper_frame="TCP_Link_L", camera_frame="WristCamera (OpenCV optical)",
+                   backend=source.label, method=method, policy=policy_name, solver=solver, budget=budget, seed=args.seed,
+                   scene_seed=args.scene_seed if source.backend != "replay" else None, successes=len(data),
+                   heldout_ids=[v.id for v in episode.test], heldout_successes=len(tested), heldout_failures=failed_test,
+                   translation_mm=last["translation_mm"], rotation_deg=last["rotation_deg"],
+                   heldout_rmse_px=last["heldout_rmse_px"], K=K.tolist(),
+                   T_gripper_camera=None if episode.X is None else episode.X.tolist(),
+                   T_base_board=None if episode.Y is None else episode.Y.tolist())
+    if rgbd:
+        summary.update(reference_point_base=source.base_reference.tolist(), reference_corner_id=BOARD_CENTER_ID,
+                       depth_type="distance_to_image_plane", depth_unit="m",
+                       depth_scale_optimizer="Nelder-Mead", depth_scale_initial=1.0,
+                       depth_scale=episode.depth_scale, registration_rmse_m=episode.registration_rmse_m)
+    write_json(folder / "summary.json", summary)
+    if (episode.X is None or not tested) and not getattr(args, "comparison", False):
+        raise RuntimeError(f"Insufficient usable frames to evaluate; diagnostics saved to {folder}")
+    print("RESULT " + str(folder.resolve()), flush=True)
+    return folder
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--method", choices=METHODS, help="Independent acquisition and calibration method")
+    parser.add_argument("--policy", choices=NBV_METHODS, help="Legacy view selection option")
+    parser.add_argument("--solver", choices=("park", "cvg25"), help="Legacy solver option")
+    parser.add_argument("--backend", choices=("auto", "pinhole", "replay", "isaac-live"), default="auto")
+    parser.add_argument("--dataset", type=Path)
+    parser.add_argument("--output", type=Path, default=DEFAULT_RESULTS)
+    parser.add_argument("--budget", type=int, help="Acquisition attempts (default: 48 for CVG25 grid methods, 12 otherwise)")
+    parser.add_argument("--progress-json", action="store_true", help="Emit per-frame results for the desktop panel")
+    parser.add_argument("--seed", type=int, default=2023)
+    parser.add_argument("--scene-seed", type=int, default=2023)
+    args = parser.parse_args()
+    try:
+        _, _, solver = resolve_method(args)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if args.backend == "isaac-live":
+        from .isaac_scene import IsaacCamera
+        with IsaacCamera(headless=True, depth=solver == "cvg25") as camera:
+            run(args, camera)
+    else:
+        run(args)
+
+
+if __name__ == "__main__":
+    main()

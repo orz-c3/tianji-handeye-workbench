@@ -1,0 +1,25 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>9 点手眼标定配对实验报告</title>
+<style>
+*{box-sizing:border-box} body{margin:0;background:#f1f4f3;color:#142d30;font:16px/1.6 "Source Sans 3","Microsoft YaHei",sans-serif}
+main{max-width:1120px;margin:28px auto;padding:clamp(18px,4vw,56px);background:white;border-top:5px solid #08766c}
+h1,h2,p{margin:0 0 .65em} h1{font-size:clamp(25px,4vw,39px);line-height:1.24;letter-spacing:-.03em}
+h2{margin-top:1.7em;font-size:1.36rem} header{padding-bottom:18px;border-bottom:1px solid #d6e1e0}
+em{font-style:normal;color:#456167} a{color:#02665c;text-underline-offset:3px} figure{margin:1rem 0}
+img{max-width:100%;height:auto;display:block} figcaption,small{color:#486269}
+.scroll{overflow:auto} table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;white-space:nowrap}
+th,td{text-align:right;padding:7px 10px;border-bottom:1px solid #dce5e3} th{font-weight:600}
+thead{background:#eef5f3} tr>:first-child{text-align:left} code{overflow-wrap:anywhere;white-space:normal}
+@media print{body{background:white} main{margin:0;padding:0;border:0} h2{break-after:avoid} figure,table{break-inside:avoid}}
+</style></head><body><main><header><h1>9 点手眼标定配对实验报告</h1>
+<p>主方法　CVG25 固定网格　·　副方法　信息增益 NBV + CVG25</p><em>1 轮 · Isaac 逐轮重新采集 · 天机左腕相机</em></header>
+<h2>精度曲线</h2>
+<figure><a href="9点精度曲线.png"><img src="9点精度曲线.png" alt="平移、旋转和独立测试图误差随累计拍摄次数的变化"></a>
+<figcaption>各方法按拍摄次数对齐，曲线为该步有估计的轮次均值。多轮实验的阴影为第 25 至 75 百分位。缺少估计的步骤留空。</figcaption></figure>
+<h2>完成 9 次拍摄后的精度</h2><p>有效采图按检测结果统计，失败也占一次预算。下表列出各方法最终误差均值及有估计的轮数。两种方法使用同一个 48 点网格和 CVG25 的 Nelder–Mead + SVD 求解器。</p><div class="scroll"><table><thead><tr><th>方法</th><th>有效采图</th><th>平移误差（mm）</th><th>旋转误差（°）</th><th>留出图重投影 RMSE（px）</th></tr></thead><tbody><tr><td>CVG25 固定网格</td><td>7/9</td><td>0.650（1 轮）</td><td>0.0671（1 轮）</td><td>0.352（1 轮）</td></tr><tr><td>信息增益 NBV + CVG25</td><td>9/9</td><td>0.203（1 轮）</td><td>0.0353（1 轮）</td><td>0.178（1 轮）</td></tr></tbody></table></div>
+<h2>达到精度门槛的拍数</h2>
+<p>平移误差 ≤ 0.5 mm 且旋转误差 ≤ 0.05° 时记为达标。下表给出达标轮次的拍数中位数，括号中为达标轮数与总轮数。</p><div class="scroll"><table><thead><tr><th>方法</th><th>首次达标</th><th>从此持续达标</th></tr></thead><tbody><tr><td>CVG25 固定网格</td><td>未达标（0/1 轮）</td><td>未达标（0/1 轮）</td></tr><tr><td>信息增益 NBV + CVG25</td><td>7 次（1/1 轮）</td><td>7 次（1/1 轮）</td></tr></tbody></table></div>
+<h2>相同拍数下的误差</h2><p>每一步仅统计所选方法的三项误差均可计算的轮次。</p><div class="scroll"><table><thead><tr><th>累计拍数</th><th>方法</th><th>可评估轮数</th><th>平移误差（mm）</th><th>旋转误差（°）</th><th>留出图重投影 RMSE（px）</th></tr></thead><tbody><tr><td>2</td><td>CVG25 固定网格</td><td>0</td><td>—</td><td>—</td><td>—</td></tr><tr><td>2</td><td>信息增益 NBV + CVG25</td><td>0</td><td>—</td><td>—</td><td>—</td></tr><tr><td>3</td><td>CVG25 固定网格</td><td>1</td><td>0.930</td><td>0.2468</td><td>0.402</td></tr><tr><td>3</td><td>信息增益 NBV + CVG25</td><td>1</td><td>0.930</td><td>0.2468</td><td>0.402</td></tr><tr><td>4</td><td>CVG25 固定网格</td><td>1</td><td>1.135</td><td>0.2036</td><td>0.341</td></tr><tr><td>4</td><td>信息增益 NBV + CVG25</td><td>1</td><td>0.495</td><td>0.0669</td><td>0.306</td></tr><tr><td>6</td><td>CVG25 固定网格</td><td>1</td><td>1.172</td><td>0.1116</td><td>0.535</td></tr><tr><td>6</td><td>信息增益 NBV + CVG25</td><td>1</td><td>0.380</td><td>0.0528</td><td>0.217</td></tr><tr><td>8</td><td>CVG25 固定网格</td><td>1</td><td>0.807</td><td>0.0830</td><td>0.401</td></tr><tr><td>8</td><td>信息增益 NBV + CVG25</td><td>1</td><td>0.259</td><td>0.0451</td><td>0.186</td></tr><tr><td>9</td><td>CVG25 固定网格</td><td>1</td><td>0.650</td><td>0.0671</td><td>0.352</td></tr><tr><td>9</td><td>信息增益 NBV + CVG25</td><td>1</td><td>0.203</td><td>0.0353</td><td>0.178</td></tr></tbody></table></div>
+<h2>预测信息增益与实际改善</h2><p>主动组有 6 次选点同时记录了预测增益和留出误差变化。逐轮计算两者的 Spearman 相关系数，可计算轮次的平均值为 0.943。误差下降量按上一步减去本步计算。</p><p>另在 2 个标定状态检验同一状态下的候选排序。剩余候选合计 88 个，其中实际拍过的 10 个进入检验，检测失败的 0 个按零改善计。可计算相关性的 2 个状态的平均 Spearman 系数为 0.529。</p><figure><a href="候选增益检验.png"><img src="候选增益检验.png" alt="同一状态下候选预测与实测收益散点图"></a></figure>
+<h2>复现与逐次记录</h2><p>每个方法每轮的预算为 9 次，种子为 <code>7</code>。在实验台选择回放采图方式，选择本次使用的图库，并输入相同的种子、预算和方法。</p>
+<p><a href="comparison.json">完整统计</a>　·　<a href="run_config.json">运行配置与数据来源</a>　·　<a href="candidate_gain_audit.json">逐候选检验数据</a>　·　<a href="captures">原始图库</a></p><div class="scroll"><table><thead><tr><th>种子</th><th>方法</th><th>有效采图</th><th>有效测试图</th><th>精度</th><th>结果</th><th>图像</th></tr></thead><tbody><tr><td>7</td><td>CVG25 固定网格</td><td>7/9</td><td>6/6</td><td><a href="runs/seed_7/20261126_130130_792979_cvg25_grid/curve.csv">逐次指标</a></td><td><a href="runs/seed_7/20261126_130130_792979_cvg25_grid/summary.json">标定参数</a></td><td><a href="runs/seed_7/20261126_130130_792979_cvg25_grid/images">采图</a></td></tr><tr><td>7</td><td>信息增益 NBV + CVG25</td><td>9/9</td><td>6/6</td><td><a href="runs/seed_7/20261126_130136_216012_cvg25_nbv/curve.csv">逐次指标</a></td><td><a href="runs/seed_7/20261126_130136_216012_cvg25_nbv/summary.json">标定参数</a></td><td><a href="runs/seed_7/20261126_130136_216012_cvg25_nbv/images">采图</a></td></tr></tbody></table></div></main></body></html>

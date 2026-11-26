@@ -1,0 +1,197 @@
+"""Run one or two hand-eye methods with a shared budget and generate the experiment report."""
+import argparse
+from contextlib import redirect_stdout
+from datetime import datetime
+from hashlib import sha256
+from importlib.metadata import version
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+import traceback
+
+from .capture_cvg25_pairs import COMPARISON_DESTINATION, DESTINATION, SEEDS
+from .cvg25_nbv import DEPTH_SIGMA_M, PIXEL_SIGMA_PX
+from .experiment import DEFAULT_RESULTS, GRID_METHODS, METHODS, ROOT, run
+from .kinematics import MODEL_ID, URDF_SHA256
+from .vision import cv2
+
+
+def timestamp():
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def progress(message):
+    print("PAIR_PROGRESS " + json.dumps({"message": message}, ensure_ascii=False), flush=True)
+
+
+def save_config(path, config):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(config, indent=2, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+LABELS = {"cvg25_grid": "CVG25 固定网格", "cvg25_nbv": "NBV + CVG25", "information": "信息增益（NBV）",
+          "diversity": "位姿多样性", "random": "随机选点", "custom": "我的选点策略"}
+
+
+def capture_fresh(isaac, seeds, capture_root, trial, methods, budget, selected_only):
+    if selected_only:
+        command = [str(isaac / "python.bat"), "-m", "handeye.capture_selected", "--trial", str(trial),
+                   "--methods", *methods, "--budget", str(budget), "--seeds", *map(str, seeds)]
+    else:
+        command = [str(isaac / "python.bat"), "-m", "handeye.capture_cvg25_pairs",
+                   "--output", str(capture_root), "--seeds", *map(str, seeds)]
+    with (trial / "isaac.log").open("w", encoding="utf-8") as log:
+        with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              env={**os.environ, "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"},
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                              text=True, encoding="utf-8", errors="replace") as child:
+            for line in child.stdout:
+                log.write(line)
+                if line.startswith("CAPTURE "):
+                    _, seed, frames = line.strip().split()
+                    progress(f"Isaac 新采图 · 种子 {seed} · {frames} 帧")
+                elif line.startswith("ROUND READY "):
+                    progress(f"种子 {line.split()[2]} 的候选图库和 6 个独立测试视点已保存")
+                elif line.startswith("LIVE_METHOD "):
+                    _, seed, method = line.split()
+                    progress(f"种子 {seed} · {LABELS[method]} · 实时运行 · 每法预算 {budget}")
+                elif line.startswith("LIVE_FRAME "):
+                    _, seed, view = line.split()
+                    progress(f"种子 {seed} · 已拍摄视点 {view}")
+            code = child.wait()
+        if code:
+            raise RuntimeError(f"Isaac 采集退出码为 {code}，详细记录见 {log.name}")
+
+
+def round_dataset(root, seed, methods, budget):
+    """Resolve a selected bank, a result's capture folder, or a single seed directory."""
+    directory = next((p for p in (root, root/f"seed_{seed}", root/"captures"/f"seed_{seed}")
+                      if (p/"manifest.json").is_file()), None)
+    if directory is None:
+        raise FileNotFoundError(f"找不到种子 {seed} 的观测，请选择含有该轮的 captures 目录或重新采图。")
+    data = json.loads((directory/"manifest.json").read_text(encoding="utf-8-sig"))
+    if data.get("seed") != seed:
+        raise ValueError(f"所选图库种子为 {data.get('seed')}，当前需要种子 {seed}")
+    ids = [v["id"] for v in data["views"]]
+    held = set(data.get("holdout_ids", ()))
+    if len(ids) != len(set(ids)) or len(held) != 6 or {i for i in ids if i < 1000} != held:
+        raise ValueError(f"图库视点编号或独立测试集不完整：{directory}")
+    if any(m in GRID_METHODS for m in methods) and {i for i in ids if 1000<=i<2000} != set(range(1000,1048)):
+        raise ValueError("所选图库缺少完整的 CVG25 网格位置。")
+    if any(m not in GRID_METHODS for m in methods) and (
+            data.get("acquisition") != "method_comparison" or sum(i >= 2000 for i in ids) < budget):
+        raise ValueError("所选图库缺少常规机械臂视点；请使用自动匹配图库，或用所选方法重新采图。")
+    return directory
+
+
+def experiment(args):
+    seeds = tuple(args.seeds)
+    if not seeds or len(set(seeds)) != len(seeds) or min(seeds) < 0:
+        raise ValueError("随机种子须为互不重复的非负整数")
+    methods = list(args.methods)
+    if len(methods) not in (1, 2) or len(set(methods)) != len(methods) or not set(methods) <= set(METHODS):
+        raise ValueError("请选择一个主方法，或两个不同的方法")
+    budget = args.budget
+    if not 1 <= budget <= 48:
+        raise ValueError("每种方法的采图预算须为 1 到 48")
+    include_arm = any(m not in GRID_METHODS for m in methods)
+    isaac = Path(os.environ.get("ISAAC_SIM_PATH", "D:/Isaac/Sim")).resolve()
+    if args.backend == "isaac-live" and not (isaac / "python.bat").is_file():
+        raise FileNotFoundError(f"找不到 Isaac Sim 的 python.bat，请检查 ISAAC_SIM_PATH：{isaac}")
+    if args.captures and args.backend != "replay":
+        raise ValueError("指定已有采图目录时请选择回放模式")
+    key = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    trial = args.output.resolve() / key
+    trial.mkdir(parents=True, exist_ok=False)
+    print(f"PAIR_DIR {trial}", flush=True)
+    if args.backend == "replay":
+        capture_root = (args.captures or (COMPARISON_DESTINATION if include_arm else DESTINATION)).resolve()
+    else:
+        capture_root = trial / "captures" if args.backend == "isaac-live" else None
+    config_path = trial / "run_config.json"
+    config = dict(schema_version=2, status="running", started_at=timestamp(), backend=args.backend,
+                  capture_root=str(capture_root) if capture_root else None, seeds=seeds, methods=methods,
+                  budget=budget, heldout_per_seed=6, model_id=MODEL_ID, urdf_sha256=URDF_SHA256,
+                  sigma_pixel_px=PIXEL_SIGMA_PX, sigma_axial_depth_m=DEPTH_SIGMA_M,
+                  solvers={m:("CVG25 Nelder-Mead + SVD" if m in GRID_METHODS else "Park-Martin") for m in methods},
+                  depth_scale_initial=1.0,
+                  python=platform.python_version(), opencv=cv2.__version__, run_folders={},
+                  source_sha256={}, manifests_sha256={})
+    save_config(config_path, config)
+    try:
+        from .cvg25_gain_audit import audit_trial
+        from .paired_report import generate_report
+        import matplotlib.pyplot  # Check the desktop plotting runtime before starting Isaac.
+        config["packages"] = {name:version(name) for name in ("numpy","scipy","matplotlib","Pillow")}
+        for name in ("paired_experiment","experiment","cvg25","cvg25_views","cvg25_nbv","vision","kinematics","capture_selected",
+                     "policies","model_geometry","isaac_scene","capture_cvg25_pairs","cvg25_gain_audit","paired_report"):
+            config["source_sha256"][name] = sha256(Path(__file__).with_name(name+".py").read_bytes()).hexdigest()
+        selected_live = args.backend == "isaac-live" and (set(methods) != set(GRID_METHODS) or budget < 48)
+        if args.backend == "isaac-live":
+            version_file = isaac / "VERSION"
+            if version_file.is_file():
+                config["isaac_version"] = version_file.read_text(encoding="utf-8-sig").strip()
+        save_config(config_path, config)
+        if args.backend == "isaac-live":
+            progress(f"正在启动 Isaac，重新采集 {len(seeds)} 轮配对数据")
+            capture_fresh(isaac, seeds, capture_root, trial, methods, budget, selected_live)
+        datasets = {}
+        if capture_root is not None:
+            for seed in seeds:
+                datasets[seed] = round_dataset(capture_root, seed, methods, budget)
+                config["manifests_sha256"][str(seed)] = sha256((datasets[seed]/"manifest.json").read_bytes()).hexdigest()
+        if "custom" in methods:
+            config["source_sha256"]["my_policy"] = sha256((ROOT/"my_policy.py").read_bytes()).hexdigest()
+        save_config(config_path, config)
+        with (trial/"runs.log").open("w", encoding="utf-8") as log:
+            for index, seed in enumerate(seeds, start=1):
+                for method in config["methods"]:
+                    progress(f"第 {index}/{len(seeds)} 轮 · 种子 {seed} · {LABELS[method]} · 预算 {budget}")
+                    output = trial/"runs"/f"seed_{seed}"
+                    if selected_live:
+                        summaries = list(output.glob(f"*_{method}/summary.json"))
+                        if len(summaries) != 1:
+                            raise RuntimeError(f"种子 {seed} 的 {label} 实时结果缺失或重复")
+                        directory = summaries[0].parent
+                    else:
+                        options = argparse.Namespace(method=method, backend="replay" if capture_root else "pinhole",
+                                                     budget=budget, seed=seed, comparison=True,
+                                                     dataset=datasets.get(seed), scene_seed=seed,
+                                                     output=output, progress_json=False)
+                        with redirect_stdout(log):
+                            directory = run(options)
+                    config["run_folders"].setdefault(str(seed), {})[method] = directory.relative_to(trial).as_posix()
+                    save_config(config_path, config)
+        if "cvg25_nbv" in methods and capture_root is not None:
+            progress("选点已完成，正在独立测试图上检验预测增益")
+            audit_trial(trial, capture_root=capture_root, capture_dirs=datasets)
+        progress("正在生成精度曲线和实验报告")
+        generate_report(trial)
+        config.update(status="completed", finished_at=timestamp())
+        save_config(config_path, config)
+    except Exception as error:
+        config.update(status="failed", error=str(error), finished_at=timestamp())
+        save_config(config_path, config)
+        (trial/"error.log").write_text(traceback.format_exc(), encoding="utf-8")
+        raise
+    print(f"PAIR_RESULT {trial}", flush=True)
+    return trial
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend", choices=("isaac-live","replay","pinhole"), default="isaac-live")
+    parser.add_argument("--methods", choices=METHODS, nargs="+", default=GRID_METHODS)
+    parser.add_argument("--budget", type=int, default=48)
+    parser.add_argument("--seeds", nargs="+", type=int, default=SEEDS)
+    parser.add_argument("--captures", type=Path, help="Saved bank containing seed_N subdirectories (replay)")
+    parser.add_argument("--output", type=Path, default=DEFAULT_RESULTS / "paired")
+    experiment(parser.parse_args())
+
+
+if __name__ == "__main__":
+    main()

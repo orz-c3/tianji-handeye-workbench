@@ -1,0 +1,25 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+*.log
+
+# Bulk captures and run history are distributed as release archives.
+/datasets/
+/results/*
+!/results/tianji/
+/results/tianji/*
+!/results/tianji/paired/
+/results/tianji/paired/*
+!/results/tianji/paired/20261126_130107_844937/
+
+/benchmarks/**
+!/benchmarks/**/
+!/benchmarks/**/*.py
+!/benchmarks/tianji/cvg25_nbv48_trial/*.md
+!/benchmarks/tianji/cvg25_nbv48_trial/*.png
+!/benchmarks/tianji/cvg25_nbv48_trial/*.json
+!/benchmarks/tianji/cvg25_nbv48_trial/runs/**/curve.csv
+!/benchmarks/tianji/cvg25_nbv48_trial/runs/**/summary.json
+!/benchmarks/tianji/cvg25_nbv48_trial/live_smoke/**/summary.json

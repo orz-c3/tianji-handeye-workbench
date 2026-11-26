@@ -1,0 +1,424 @@
+"""Build offline Chinese reports from configured hand–eye calibration experiments."""
+import argparse
+import csv
+import html
+import json
+import os
+from pathlib import Path
+from urllib.parse import quote
+
+import numpy as np
+from scipy.stats import spearmanr
+
+
+GRID_METHODS = ("cvg25_grid", "cvg25_nbv")
+LABELS = {
+    "cvg25_grid": "CVG25 固定网格",
+    "cvg25_nbv": "信息增益 NBV + CVG25",
+    "information": "信息增益 NBV + Park–Martin",
+    "diversity": "位姿多样性 + Park–Martin",
+    "random": "随机选点 + Park–Martin",
+    "custom": "我的选点策略 + Park–Martin",
+}
+METRICS = ("translation_mm", "rotation_deg", "heldout_rmse_px")
+AXIS_LABELS = ("平移误差（mm）", "旋转误差（°）", "留出图重投影 RMSE（px）")
+AUDIT_IMAGE = "候选增益检验.png"
+REPORT = "实验报告.html"
+COLORS = ("#566d82", "#00766b")
+
+
+def load(path):
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def read_run(directory, method):
+    files = list(directory.glob(f"*_{method}/summary.json"))
+    if len(files) != 1:
+        raise ValueError(f"Expected one completed {method} run in {directory}")
+    folder = files[0].parent
+    summary = load(files[0])
+    with (folder / "curve.csv").open(encoding="utf-8-sig", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    ids = [int(row["view_id"]) for row in rows]
+    attempts = [int(row["attempt"]) for row in rows]
+    if (len(set(ids)) != len(ids) or attempts != list(range(1, summary["budget"] + 1))
+            or summary["successes"] != sum(row["success"] == "True" for row in rows)
+            or summary["method"] != method):
+        raise ValueError(f"Invalid acquisition sequence in {folder}")
+    values = np.array([[float(row[k]) if row[k] else np.nan for k in METRICS] for row in rows])
+    return summary, values, rows, folder
+
+
+def first_hit(mask):
+    hits = np.flatnonzero(mask)
+    return int(hits[0] + 1) if hits.size else None
+
+
+def stats(data):
+    if not len(data):
+        return {"n": 0}
+    return {"median": float(np.median(data)), "mean": float(np.mean(data)), "n": len(data)}
+
+
+def _grid_pair(runs, budget):
+    fixed, nbv = (runs[m] for m in GRID_METHODS)
+    fixed_ids, nbv_ids = ([int(r["view_id"]) for r in run[2]] for run in (fixed, nbv))
+    prefix = next((i for i, row in enumerate(nbv[2]) if row["selection_phase"] != "bootstrap"), budget)
+    if fixed_ids[:prefix] != nbv_ids[:prefix]:
+        raise ValueError("两种网格方法初始化的点位不一致")
+    if budget < 48:
+        return None
+    if fixed_ids != list(range(1000, 1048)) or sorted(nbv_ids) != fixed_ids:
+        raise ValueError("完整网格点位或固定顺序与配置不一致")
+    valid = [{r["view_id"] for r in run[2] if r["success"] == "True"} for run in (fixed, nbv)]
+    if valid[0] != valid[1]:
+        raise ValueError("两种方法对同一批网格观测的有效性判定不同")
+    for key in ("reference_point_base", "T_gripper_camera", "depth_scale", "T_base_board"):
+        a, b = fixed[0][key], nbv[0][key]
+        if a is None and b is None:
+            continue
+        if a is None or b is None or not np.allclose(a, b, atol=1e-10, rtol=0):
+            raise ValueError(f"同一批完整网格观测的终值不一致 {key}")
+    if fixed[0]["T_gripper_camera"] is not None:
+        return float(np.max(np.abs(np.array(fixed[0]["T_gripper_camera"]) - nbv[0]["T_gripper_camera"])))
+    return None
+
+
+def _selected_gain(rows):
+    pairs = [(float(r["predicted_gain"]), float(r["heldout_reduction_px"])) for r in rows
+             if r.get("predicted_gain") and r.get("heldout_reduction_px")]
+    rho = None
+    if len(pairs) >= 3:
+        x, y = np.array(pairs).T
+        if np.ptp(x) > 0 and np.ptp(y) > 0:
+            rho = float(spearmanr(x, y).statistic)
+    first = next((int(r["attempt"]) for r in rows if r["selection_phase"] == "information_gain"), None)
+    return dict(first_nbv_decision=first, selected_gain_count=len(pairs), selected_gain_spearman=rho)
+
+
+def summarize(trial, config=None):
+    config = config or {}
+    methods = list(config.get("methods", GRID_METHODS))
+    seeds = config.get("seeds")
+    if seeds is None:
+        seeds = sorted(int(d.name.removeprefix("seed_")) for d in (trial / "runs").glob("seed_*") if d.is_dir())
+    budget = config.get("budget")
+    if len(methods) not in (1, 2) or len(set(methods)) != len(methods) or any(m not in LABELS for m in methods):
+        raise ValueError("报告需要一或两种不同的实验方法")
+    if not seeds or len(set(seeds)) != len(seeds):
+        raise ValueError("报告至少需要一组结果，每轮种子必须唯一")
+
+    pairs, all_curves = [], []
+    for seed in seeds:
+        directory = trial / "runs" / f"seed_{seed}"
+        runs = {m: read_run(directory, m) for m in methods}
+        primary = runs[methods[0]][0]
+        if budget is None:
+            budget = primary["budget"]
+        for summary, _, _, folder in runs.values():
+            if summary["budget"] != budget or summary["seed"] != seed:
+                raise ValueError(f"与运行配置不一致 {folder}")
+            if (set(summary["heldout_ids"]) != set(primary["heldout_ids"])
+                    or summary["heldout_successes"] != primary["heldout_successes"]
+                    or {r["id"] for r in summary["heldout_failures"]} != {r["id"] for r in primary["heldout_failures"]}):
+                raise ValueError(f"配对方法的独立测试集不一致 {directory}")
+        pair = dict(seed=seed, valid_holdout=primary["heldout_successes"], total_holdout=len(primary["heldout_ids"]))
+        if "cvg25_grid" in runs:
+            pair["valid_grid"] = runs["cvg25_grid"][0]["successes"]
+        if "cvg25_nbv" in runs:
+            pair.update(_selected_gain(runs["cvg25_nbv"][2]))
+        if set(runs) == set(GRID_METHODS):
+            pair["terminal_max_abs_X"] = _grid_pair(runs, budget)
+        curves = np.stack([run[1] for run in runs.values()])
+        usable = np.isfinite(curves).all(axis=(0, 2))
+        for method, (summary, values, _, folder) in runs.items():
+            hit = (values[:, 0] <= .5) & (values[:, 1] <= .05)
+            stable = np.logical_and.accumulate(hit[::-1])[::-1]
+            pair[method] = dict(successes=summary["successes"], final={k: summary[k] for k in METRICS},
+                                first_0_5mm_0_05deg=first_hit(hit),
+                                stable_0_5mm_0_05deg=first_hit(stable), run_folder=folder.relative_to(trial).as_posix(),
+                                mean_error_over_common_steps={k: float(values[usable, j].mean()) if usable.any() else None
+                                                              for j, k in enumerate(METRICS)})
+        pairs.append(pair)
+        all_curves.append(curves)
+    data = np.stack(all_curves)
+    checkpoints = {}
+    for step in range(budget):
+        values = data[:, :, step, :]
+        common = values[np.isfinite(values).all(axis=(1, 2))]
+        if len(common):
+            entry = {m: dict(zip(METRICS, common[:, j].mean(axis=0).tolist())) for j, m in enumerate(methods)}
+            entry["n"] = len(common)
+            if len(methods) == 2:
+                entry["secondary_lower"] = dict(zip(METRICS, (common[:, 1] < common[:, 0]-1e-8).sum(axis=0).tolist()))
+                if tuple(methods) == GRID_METHODS:
+                    entry["nbv_lower"] = entry["secondary_lower"]
+            checkpoints[step+1] = entry
+    means = np.array([[[p[m]["mean_error_over_common_steps"][k] for k in METRICS] for m in methods] for p in pairs],
+                     dtype=float)
+    means = means[np.isfinite(means).all(axis=(1, 2))]
+    result = dict(methods=methods, budget=budget, seeds=seeds, checkpoints=checkpoints, pairs=pairs,
+                  mean_error_over_common_steps={m: {k: float(means[:, i, j].mean()) if len(means) else None
+                                                for j, k in enumerate(METRICS)} for i, m in enumerate(methods)})
+    if len(methods) == 2:
+        result["seeds_with_lower_mean_path_error"] = dict(zip(METRICS, (means[:, 1] < means[:, 0]).sum(axis=0).tolist()))
+    for key in ("first_0_5mm_0_05deg", "stable_0_5mm_0_05deg"):
+        result[key] = {m: stats([p[m][key] for p in pairs if p[m][key] is not None]) for m in methods}
+    if "cvg25_nbv" in methods:
+        correlations = [p["selected_gain_spearman"] for p in pairs if p["selected_gain_spearman"] is not None]
+        result["selected_gain_mean_within_run_spearman"] = float(np.mean(correlations)) if correlations else None
+    (trial / "comparison.json").write_text(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+    return data, result
+
+
+def curve_name(budget):
+    return f"{budget}点精度曲线.png"
+
+
+def _tick_steps(budget):
+    return sorted(set(np.maximum(1, np.rint(np.linspace(0, budget, min(6, budget) + 1)[1:]).astype(int)).tolist()))
+
+
+def plot(trial, data, result, audit=None):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.ticker import NullFormatter
+
+    plt.rcParams.update({"font.family": "sans-serif", "font.sans-serif": ["Microsoft YaHei", "Noto Sans CJK SC", "SimHei", "DejaVu Sans"],
+                         "axes.unicode_minus": False, "font.size": 10})
+    fig, axes = plt.subplots(1, 3, figsize=(12.6, 4.3), layout="constrained")
+    budget = result["budget"]
+    methods = result["methods"]
+    steps = np.arange(1, budget + 1)
+    for k, (ax, title) in enumerate(zip(axes, AXIS_LABELS)):
+        for j, method in enumerate(methods):
+            samples = data[:, j, :, k]
+            available = np.isfinite(samples).any(axis=0)
+            avg, lower, upper = np.full((3, budget), np.nan)
+            if available.any():
+                measured = samples[:, available]
+                avg[available] = np.nanmean(measured, axis=0)
+                lower[available], upper[available] = np.nanpercentile(measured, [25, 75], axis=0)
+            color = COLORS[j]
+            if len(data) > 1:
+                ax.fill_between(steps, lower, upper, color=color, alpha=.13, linewidth=0)
+            ax.plot(steps, avg, label=LABELS[method], color=color, lw=2, ls="--" if len(methods) == 2 and j == 0 else "-",
+                    marker="o", markersize=2.5)
+        samples = data[:, :, :, k]
+        finite = samples[np.isfinite(samples)]
+        if not finite.size:
+            ax.text(.5, .5, "本轮预算内尚无可评估数值", ha="center", transform=ax.transAxes)
+        if finite.size and np.all(finite > 0):
+            ax.set_yscale("log")
+            lo, hi = ax.get_ylim()
+            ticks = [v for v in (.01, .02, .03, .05, .1, .15, .2, .3, .5, 1, 2, 3, 5) if lo < v < hi]
+            if ticks:
+                ax.set_yticks(ticks, labels=[f"{v:g}" for v in ticks])
+        ax.set(xlabel="累计拍摄次数", ylabel=title, xticks=_tick_steps(budget), xlim=(.7, budget+.3))
+        ax.yaxis.set_minor_formatter(NullFormatter())
+        ax.grid(True, alpha=.2)
+        ax.spines[["top", "right"]].set_visible(False)
+    axes[0].legend(frameon=False)
+    curve_title = f"{len(data)} 轮平均误差与各轮四分位区间" if len(data) > 1 else f"种子 {result['seeds'][0]} 的逐步误差"
+    fig.suptitle(f"{budget} 点手眼标定   |   {curve_title}", fontsize=15)
+    fig.savefig(trial / curve_name(budget), dpi=165)
+    plt.close(fig)
+    if not audit or not audit["states"]:
+        return
+    colors = COLORS
+
+    fig, axes = plt.subplots(1,3,figsize=(12.6,4.1),layout="constrained")
+    by_seed = {seed: [s for s in audit["states"] if s["seed"] == seed] for seed in result["seeds"]}
+    stages = [0, round(budget / 3), round(2 * budget / 3)]
+    used = set()
+    for ax, stage in zip(axes, stages):
+        title = "首次主动选点" if stage == 0 else f"最接近第 {stage} 次拍摄前"
+        nearest = [min(group, key=lambda s: abs(s["attempt"] - stage)) for group in by_seed.values() if group]
+        states = [s for s in nearest if (s["seed"], s["attempt"]) not in used]
+        used.update((s["seed"], s["attempt"]) for s in states)
+        rhos = [s["with_failures"]["spearman"] for s in states if s["with_failures"]["spearman"] is not None]
+        rho = f"{np.mean(rhos):.2f}" if rhos else "无有效相关系数"
+        rows = [r for s in states for r in s["candidates"] if r["predicted_gain"] is not None and r["heldout_reduction_px"] is not None]
+        for valid, mark, color, label in [(True,"o",colors[1],"有效板心"),(False,"x",colors[0],"采图失败")]:
+            samples = [r for r in rows if r["observation_usable"] == valid]
+            ax.scatter([r["predicted_gain"] for r in samples],[r["heldout_reduction_px"] for r in samples],
+                       s=12,alpha=.5,marker=mark,color=color,label=label)
+        ax.axhline(0,lw=.7,color=colors[0])
+        ax.set(title=f"{title}  |  平均 ρ = {rho}", xlabel="拍摄前的预测信息增益（nat）")
+        ax.spines[["right","top"]].set_visible(False)
+    axes[0].set_ylabel("增加一帧后的留出误差下降量（px）")
+    axes[0].legend(frameon=False)
+    fig.suptitle("同一标定状态下比较实际采过的剩余候选   |   负值表示误差上升",fontsize=15)
+    fig.savefig(trial/AUDIT_IMAGE,dpi=165)
+    plt.close(fig)
+
+
+def _format(value, precision=3):
+    return "—" if value is None else f"{value:.{precision}f}"
+
+
+def _median_text(values):
+    return f"{values['median']:g}" if values["n"] else "—"
+
+
+def _link(path, label):
+    url = path if path.startswith("file:///") else quote(path, safe="/:")
+    return f'<a href="{html.escape(url)}">{html.escape(label)}</a>'
+
+
+def _table(headings, rows):
+    head = "".join(f"<th>{v}</th>" for v in headings)
+    body = "".join("<tr>" + "".join(f"<td>{v}</td>" for v in row) + "</tr>" for row in rows)
+    return f'<div class="scroll"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
+
+
+def _write_report(trial, result, audit, config):
+    rounds = len(result["pairs"])
+    methods = result["methods"]
+    budget = result["budget"]
+    paired = len(methods) == 2
+    names = [LABELS[m] for m in methods]
+    source = {"isaac-live": "Isaac 逐轮重新采集", "replay": "回放已有图库", "pinhole": "快速针孔仿真"}.get(
+        config.get("backend"), "历史实验记录")
+    title = f"{budget} 点手眼标定{'配对' if paired else '单方法'}实验报告"
+    roles = ["主方法", "副方法"]
+    labels = "　·　".join(f"{role}　{name}" for role, name in zip(roles, names))
+    picture = curve_name(budget)
+    summary_rows = []
+    accuracy_rows = []
+    for m, name in zip(methods, names):
+        valid = sum(p[m]["successes"] for p in result["pairs"])
+        values = []
+        for k in METRICS:
+            measured = [p[m]["final"][k] for p in result["pairs"] if p[m]["final"][k] is not None]
+            values.append(f"{_format(np.mean(measured), 4 if k == 'rotation_deg' else 3)}（{len(measured)} 轮）"
+                          if measured else "尚无估计")
+        summary_rows.append([name, f"{valid}/{rounds * budget}", *values])
+        hits = []
+        for stat in ("first_0_5mm_0_05deg", "stable_0_5mm_0_05deg"):
+            item = result[stat][m]
+            hits.append(f"{_median_text(item)} 次（{item['n']}/{rounds} 轮）" if item["n"] else f"未达标（0/{rounds} 轮）")
+        accuracy_rows.append([name, *hits])
+    summary_table = _table(["方法", "有效采图", *AXIS_LABELS], summary_rows)
+    accuracy_table = _table(["方法", "首次达标", "从此持续达标"], accuracy_rows)
+    by_step = []
+    for step in _tick_steps(budget):
+        cp = result["checkpoints"].get(step, {})
+        for m, name in zip(methods, names):
+            row = [step, name, cp.get("n", 0)]
+            row.extend(_format(cp.get(m, {}).get(k), 4 if k == "rotation_deg" else 3) for k in METRICS)
+            by_step.append(row)
+    checkpoint_table = _table(["累计拍数", "方法", "可评估轮数", *AXIS_LABELS], by_step)
+    by_seed = []
+    for p in result["pairs"]:
+        for m, name in zip(methods, names):
+            entry = p[m]
+            folder = entry["run_folder"]
+            by_seed.append([p["seed"], name, f"{entry['successes']}/{budget}",
+                            f"{p['valid_holdout']}/{p['total_holdout']}",
+                            _link(f"{folder}/curve.csv", "逐次指标"), _link(f"{folder}/summary.json", "标定参数"),
+                            _link(f"{folder}/images", "采图")])
+    run_table = _table(["种子", "方法", "有效采图", "有效测试图", "精度", "结果", "图像"], by_seed)
+    gain = ""
+    if "cvg25_nbv" in methods:
+        count = sum(p["selected_gain_count"] for p in result["pairs"])
+        rho = result["selected_gain_mean_within_run_spearman"]
+        gain = "<h2>预测信息增益与实际改善</h2>"
+        if count:
+            gain += (f"<p>主动组有 {count} 次选点同时记录了预测增益和留出误差变化。逐轮计算两者的 Spearman "
+                     f"相关系数，可计算轮次的平均值为 {_format(rho)}。误差下降量按上一步减去本步计算。</p>")
+        else:
+            gain += "<p>本次预算内可同时评估预测增益和留出误差变化的选点为 0 次。</p>"
+        if audit and audit["states"]:
+            states = audit["states"]
+            scored = sum(s.get("candidate_count", len(s["candidates"])) for s in states)
+            observed = sum(len(s["candidates"]) for s in states)
+            failed = sum(not c["observation_usable"] for s in states for c in s["candidates"])
+            corr = audit["with_failures"]
+            score = _format(corr["mean_within_state"]["spearman"])
+            qualified = corr["states_with_correlation"]["spearman"]
+            gain += (f"<p>另在 {len(states)} 个标定状态检验同一状态下的候选排序。剩余候选合计 {scored} 个，"
+                     f"其中实际拍过的 {observed} 个进入检验，检测失败的 {failed} 个按零改善计。"
+                     f"可计算相关性的 {qualified} 个状态的平均 Spearman 系数为 {score}。</p>"
+                     f'<figure><a href="{AUDIT_IMAGE}"><img src="{AUDIT_IMAGE}" alt="同一状态下候选预测与实测收益散点图"></a></figure>')
+    links = [_link("comparison.json", "完整统计")]
+    if (trial / "run_config.json").is_file():
+        links.append(_link("run_config.json", "运行配置与数据来源"))
+    if audit is not None:
+        links.append(_link("candidate_gain_audit.json", "逐候选检验数据"))
+    bank_name = config.get("capture_root")
+    bank = Path(bank_name) if bank_name else trial / "captures"
+    if not bank.is_absolute():
+        bank = trial / bank
+    if bank.is_dir():
+        try:
+            relative_bank = Path(os.path.relpath(bank, trial)).as_posix()
+        except ValueError:
+            relative_bank = bank.as_uri()
+        links.append(_link(relative_bank, "原始图库"))
+    raw_links = "　·　".join(links)
+    if config.get("backend") == "pinhole":
+        reproduce = "在实验台选择快速针孔仿真，并输入相同的种子、预算和方法。"
+    else:
+        reproduce = "在实验台选择回放采图方式，选择本次使用的图库，并输入相同的种子、预算和方法。"
+    if paired and set(methods) == set(GRID_METHODS):
+        scheme = "两种方法使用同一个 48 点网格和 CVG25 的 Nelder–Mead + SVD 求解器。"
+        if budget == 48:
+            scheme += "两组均走完同一批 48 个位置，报告已核对最终观测点及标定参数。"
+    elif paired and any(m in GRID_METHODS for m in methods):
+        scheme = "CVG25 使用固定朝向的网格和 RGB-D 点配准，另一方法使用多朝向视点和 Park–Martin 求解器。两者共享本轮留出测试视点。"
+    elif paired:
+        scheme = "两种方法使用共同的多朝向候选视点、留出测试集和 Park–Martin 求解器。"
+    else:
+        scheme = ""
+    seeds = ", ".join(map(str, result["seeds"]))
+
+    css = """
+*{box-sizing:border-box} body{margin:0;background:#f1f4f3;color:#142d30;font:16px/1.6 "Source Sans 3","Microsoft YaHei",sans-serif}
+main{max-width:1120px;margin:28px auto;padding:clamp(18px,4vw,56px);background:white;border-top:5px solid #08766c}
+h1,h2,p{margin:0 0 .65em} h1{font-size:clamp(25px,4vw,39px);line-height:1.24;letter-spacing:-.03em}
+h2{margin-top:1.7em;font-size:1.36rem} header{padding-bottom:18px;border-bottom:1px solid #d6e1e0}
+em{font-style:normal;color:#456167} a{color:#02665c;text-underline-offset:3px} figure{margin:1rem 0}
+img{max-width:100%;height:auto;display:block} figcaption,small{color:#486269}
+.scroll{overflow:auto} table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;white-space:nowrap}
+th,td{text-align:right;padding:7px 10px;border-bottom:1px solid #dce5e3} th{font-weight:600}
+thead{background:#eef5f3} tr>:first-child{text-align:left} code{overflow-wrap:anywhere;white-space:normal}
+@media print{body{background:white} main{margin:0;padding:0;border:0} h2{break-after:avoid} figure,table{break-inside:avoid}}
+"""
+    page = f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title>
+<style>{css}</style></head><body><main><header><h1>{title}</h1>
+<p>{labels}</p><em>{rounds} 轮 · {source} · 天机左腕相机</em></header>
+<h2>精度曲线</h2>
+<figure><a href="{picture}"><img src="{picture}" alt="平移、旋转和独立测试图误差随累计拍摄次数的变化"></a>
+<figcaption>各方法按拍摄次数对齐，曲线为该步有估计的轮次均值。多轮实验的阴影为第 25 至 75 百分位。缺少估计的步骤留空。</figcaption></figure>
+<h2>完成 {budget} 次拍摄后的精度</h2><p>有效采图按检测结果统计，失败也占一次预算。下表列出各方法最终误差均值及有估计的轮数。{scheme}</p>{summary_table}
+<h2>达到精度门槛的拍数</h2>
+<p>平移误差 ≤ 0.5 mm 且旋转误差 ≤ 0.05° 时记为达标。下表给出达标轮次的拍数中位数，括号中为达标轮数与总轮数。</p>{accuracy_table}
+<h2>相同拍数下的误差</h2><p>每一步仅统计所选方法的三项误差均可计算的轮次。</p>{checkpoint_table}
+{gain}
+<h2>复现与逐次记录</h2><p>每个方法每轮的预算为 {budget} 次，种子为 <code>{seeds}</code>。{reproduce}</p>
+<p>{raw_links}</p>{run_table}</main></body></html>"""
+    dest = trial / REPORT
+    dest.write_text(page, encoding="utf-8")
+    return dest
+
+
+def generate_report(trial):
+    """Write the accuracy curves, data summary, optional candidate audit figure and HTML."""
+    trial = Path(trial).resolve()
+    config_path = trial / "run_config.json"
+    config = load(config_path) if config_path.is_file() else {}
+    data, result = summarize(trial, config)
+    audit_path = trial / "candidate_gain_audit.json"
+    audit = load(audit_path) if "cvg25_nbv" in result["methods"] and audit_path.is_file() else None
+    plot(trial, data, result, audit)
+    return _write_report(trial, result, audit, config)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("trial", type=Path)
+    print(generate_report(parser.parse_args().trial))
+

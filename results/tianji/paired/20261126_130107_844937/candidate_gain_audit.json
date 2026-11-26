@@ -1,0 +1,161 @@
+{
+  "checkpoints": "first scored attempt, scored attempts nearest to one and two thirds of the budget",
+  "seeds": [
+    "seed_7"
+  ],
+  "unit": "candidate within a fixed pre-decision state",
+  "candidate_scope": "only remaining candidates actually attempted in this run",
+  "unscored_seeds": [],
+  "failed_observation": "zero improvement; excluded in usable_only",
+  "correlation_counts": "finite score and finite before/after held-out RMSE",
+  "states": [
+    {
+      "seed": 7,
+      "attempt": 4,
+      "heldout_before_px": 0.40247915830020503,
+      "candidate_count": 45,
+      "observed_candidate_count": 6,
+      "with_failures": {
+        "n": 6,
+        "pearson": 0.69953017300111,
+        "spearman": 0.2571428571428572
+      },
+      "usable_only": {
+        "n": 6,
+        "pearson": 0.69953017300111,
+        "spearman": 0.2571428571428572
+      },
+      "candidates": [
+        {
+          "view_id": 1009,
+          "predicted_gain": 1.8163869376301074,
+          "observation_usable": true,
+          "selected": false,
+          "heldout_after_px": 0.41132892849358926,
+          "heldout_reduction_px": -0.008849770193384232
+        },
+        {
+          "view_id": 1011,
+          "predicted_gain": 3.074981849753844,
+          "observation_usable": true,
+          "selected": false,
+          "heldout_after_px": 0.2598030006698906,
+          "heldout_reduction_px": 0.14267615763031444
+        },
+        {
+          "view_id": 1036,
+          "predicted_gain": 2.6379467926763187,
+          "observation_usable": true,
+          "selected": false,
+          "heldout_after_px": 0.3045244454500422,
+          "heldout_reduction_px": 0.09795471285016283
+        },
+        {
+          "view_id": 1038,
+          "predicted_gain": 3.1518694015015534,
+          "observation_usable": true,
+          "selected": false,
+          "heldout_after_px": 0.327989020724774,
+          "heldout_reduction_px": 0.07449013757543105
+        },
+        {
+          "view_id": 1045,
+          "predicted_gain": 3.781416176982149,
+          "observation_usable": true,
+          "selected": false,
+          "heldout_after_px": 0.2660171097550994,
+          "heldout_reduction_px": 0.13646204854510563
+        },
+        {
+          "view_id": 1047,
+          "predicted_gain": 4.156282020943136,
+          "observation_usable": true,
+          "selected": true,
+          "heldout_after_px": 0.30632496841982176,
+          "heldout_reduction_px": 0.09615418988038327
+        }
+      ]
+    },
+    {
+      "seed": 7,
+      "attempt": 6,
+      "heldout_before_px": 0.23343960402426625,
+      "candidate_count": 43,
+      "observed_candidate_count": 4,
+      "with_failures": {
+        "n": 4,
+        "pearson": 0.5381097251521147,
+        "spearman": 0.7999999999999999
+      },
+      "usable_only": {
+        "n": 4,
+        "pearson": 0.5381097251521147,
+        "spearman": 0.7999999999999999
+      },
+      "candidates": [
+        {
+          "view_id": 1011,
+          "predicted_gain": 0.6731662656785944,
+          "observation_usable": true,
+          "selected": false,
+          "heldout_after_px": 0.22235005422904275,
+          "heldout_reduction_px": 0.011089549795223502
+        },
+        {
+          "view_id": 1036,
+          "predicted_gain": 0.7884609095337972,
+          "observation_usable": true,
+          "selected": false,
+          "heldout_after_px": 0.21240651038091748,
+          "heldout_reduction_px": 0.021033093643348766
+        },
+        {
+          "view_id": 1038,
+          "predicted_gain": 0.9222375855950338,
+          "observation_usable": true,
+          "selected": true,
+          "heldout_after_px": 0.21710571408756207,
+          "heldout_reduction_px": 0.016333889936704177
+        },
+        {
+          "view_id": 1045,
+          "predicted_gain": 0.7370873613045401,
+          "observation_usable": true,
+          "selected": false,
+          "heldout_after_px": 0.22042381284090276,
+          "heldout_reduction_px": 0.01301579118336349
+        }
+      ]
+    }
+  ],
+  "with_failures": {
+    "pooled": {
+      "n": 10,
+      "pearson": 0.8417879101874982,
+      "spearman": 0.709090909090909
+    },
+    "mean_within_state": {
+      "pearson": 0.6188199490766124,
+      "spearman": 0.5285714285714286
+    },
+    "states_with_correlation": {
+      "pearson": 2,
+      "spearman": 2
+    }
+  },
+  "usable_only": {
+    "pooled": {
+      "n": 10,
+      "pearson": 0.8417879101874982,
+      "spearman": 0.709090909090909
+    },
+    "mean_within_state": {
+      "pearson": 0.6188199490766124,
+      "spearman": 0.5285714285714286
+    },
+    "states_with_correlation": {
+      "pearson": 2,
+      "spearman": 2
+    }
+  }
+}

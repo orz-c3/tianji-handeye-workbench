@@ -1,0 +1,59 @@
+{
+  "schema_version": 2,
+  "status": "completed",
+  "started_at": "2026-11-26T13:01:07+08:00",
+  "backend": "isaac-live",
+  "capture_root": "D:\\UserFiles\\Documents\\ChatGPT\\仿真\\results\\tianji\\paired\\20261126_130107_844937\\captures",
+  "seeds": [
+    7
+  ],
+  "methods": [
+    "cvg25_grid",
+    "cvg25_nbv"
+  ],
+  "budget": 9,
+  "heldout_per_seed": 6,
+  "model_id": "tianji_m6_v4",
+  "urdf_sha256": "90ec82fb9daa23dc7d7a20db1e4d5400ae7014b60541b6e93191f2d91efe5b1d",
+  "sigma_pixel_px": 0.5,
+  "sigma_axial_depth_m": 0.001,
+  "solvers": {
+    "cvg25_grid": "CVG25 Nelder-Mead + SVD",
+    "cvg25_nbv": "CVG25 Nelder-Mead + SVD"
+  },
+  "depth_scale_initial": 1.0,
+  "python": "3.12.10",
+  "opencv": "4.14.0",
+  "run_folders": {
+    "7": {
+      "cvg25_grid": "runs/seed_7/20261126_130130_792979_cvg25_grid",
+      "cvg25_nbv": "runs/seed_7/20261126_130136_216012_cvg25_nbv"
+    }
+  },
+  "source_sha256": {
+    "paired_experiment": "0cf34687f64a7fc1a0f0501f67b7b028ec852c8777206dcb626efeecc95b98b9",
+    "experiment": "d1eeaa28c8fd1b3886973096b759c36a82ced72897d93287fec52a7b8b9ac940",
+    "cvg25": "f756f802e2b80c8fdf867d0a511028ba5d1e397cb33d9da2a25feccde67c33a6",
+    "cvg25_views": "1408f5de81259994db686b41dbb08de72fe79feb2efeb36963752ab7f834a987",
+    "cvg25_nbv": "d8ef982cf9680aa1f6550e81e4b7933c1f8b829631b576274e2e0e3cab4138ce",
+    "vision": "46eff379c2e6b6554899f68c92ec2b1024cfda9dbc59d569f713acd8396131c2",
+    "kinematics": "4f563493ef146ec6f5426bec4dfb30f54670764cd8a7cb4e95403f7495d29de8",
+    "policies": "478dda52985af642e096887d72493e358e677f73be3f2718de010ccde27b3378",
+    "model_geometry": "cf3ba2ddcd31dc89b107d37df75424edbd51b3e80afde336f59ba8bd55595736",
+    "isaac_scene": "f0fed700757abaf3dab8ce134b7450e0460367ceda72e802aca3857905546d49",
+    "capture_cvg25_pairs": "cec2365cf54e6155c88c22a1f7ba9ea071cf068f53b73d94100bf50239dda9df",
+    "cvg25_gain_audit": "35f97b9e05c43eefdbea42b03797a57fc54ce27f15ee4a5bfa564e09f7567734",
+    "paired_report": "0198935be8bbdd69d34186281fcf2ca64821827f25bf03da17370ef4cb980442"
+  },
+  "manifests_sha256": {
+    "7": "c87352f875d628192907fc5c306ba28ff5a039b2139e5739a33c28092e6ff4ed"
+  },
+  "packages": {
+    "numpy": "2.5.4",
+    "scipy": "1.18.1",
+    "matplotlib": "3.11.2",
+    "Pillow": "12.3.0"
+  },
+  "isaac_version": "6.2.0-rc.14+release.52805.02189a84.gl",
+  "finished_at": "2026-11-26T13:01:39+08:00"
+}

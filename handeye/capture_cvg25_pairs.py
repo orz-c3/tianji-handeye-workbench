@@ -1,0 +1,102 @@
+"""Acquire matched RGB-D banks for fixed-grid and variable-pose calibration methods."""
+import argparse
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+from pathlib import Path
+
+import numpy as np
+
+from .cvg25_views import grid_views
+from .isaac_scene import IsaacCamera
+from .kinematics import BASE_LINK, MODEL_ID, RobotModel, TCP_LINK, T_BASE_BOARD, URDF_SHA256
+from .model_geometry import APPEARANCE_PATH
+from .vision import BOARD_SIZE_M, cv2
+
+
+SEEDS = (7, 19, 42, 71, 101, 137, 256, 401, 731, 2023)
+ROOT = Path(__file__).resolve().parents[1]
+DESTINATION = ROOT / "benchmarks/tianji/cvg25_nbv48_trial/captures"
+COMPARISON_DESTINATION = ROOT / "datasets/tianji_method_comparison"
+
+
+def capture_round(camera, grid, robot, seed, directory, *, include_arm=False):
+    directory.mkdir(parents=True, exist_ok=True)
+    manifest_path = directory / "manifest.json"
+    if manifest_path.exists():
+        raise FileExistsError(f"Completed dataset already exists: {directory}")
+    rng = np.random.default_rng(seed)
+    test_ids = rng.permutation(40)[:6].tolist()
+    test_poses = robot.candidates(count=40, seed=seed)
+    grid_schedule = [grid[index] for index in rng.permutation(len(grid))]
+    schedule = [(view.id, view.q, "grid") for view in grid_schedule]
+    schedule.extend((test_id, test_poses[test_id], "holdout") for test_id in test_ids)
+    if include_arm:
+        arm_poses = robot.candidates(count=48, seed=np.random.SeedSequence([seed, 8317]))
+        schedule.extend((2000 + int(i), arm_poses[i], "arm") for i in rng.permutation(len(arm_poses)))
+    start = datetime.now(timezone.utc).isoformat()
+    views = []
+    for index, (view_id, q, role) in enumerate(schedule, start=1):
+        rgb, gripper = camera.acquire(q)
+        image_path = directory / f"view_{view_id:03d}.png"
+        depth_path = directory / f"depth_{view_id:03d}.npy"
+        bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+        ok, encoded = cv2.imencode(".png", bgr)
+        if not ok:
+            raise OSError(f"Failed to encode RGB frame for view {view_id}")
+        encoded.tofile(image_path)
+        np.save(depth_path, camera.last_depth, allow_pickle=False)
+        entry = dict(id=view_id, image=image_path.name, depth=depth_path.name, q=q.tolist(),
+                     T_base_gripper=gripper.tolist())
+        if include_arm:
+            entry["role"] = role
+        views.append(entry)
+        if index % 12 == 0:
+            print(f"CAPTURE {seed} {index}/{len(schedule)}", flush=True)
+    x, board = camera.truth()
+    (directory / "truth.json").write_text(json.dumps(
+        dict(T_gripper_camera=x.tolist(), T_base_board=board.tolist()), indent=2), encoding="utf-8")
+    reference = T_BASE_BOARD @ [BOARD_SIZE_M[0]/2, BOARD_SIZE_M[1]/2, 0., 1.]
+    acquisition = "method_comparison" if include_arm else "cvg25_grid"
+    manifest = dict(source="isaac-rtx", acquisition=acquisition, model_id=MODEL_ID,
+                    urdf_sha256=URDF_SHA256, base_frame=BASE_LINK, gripper_frame=TCP_LINK,
+                    appearance=APPEARANCE_PATH.name,
+                    appearance_urdf_sha256=sha256(APPEARANCE_PATH.read_bytes()).hexdigest(),
+                    camera=str(camera.camera.GetPath()), depth_type="distance_to_image_plane",
+                    depth_unit="m", reference_point_base=reference[:3].tolist(),
+                    seed=seed, started_utc=start, finished_utc=datetime.now(timezone.utc).isoformat(),
+                    capture_order=[v["id"] for v in views], holdout_ids=test_ids,
+                    views=sorted(views, key=lambda v: v["id"]))
+    pending = directory / "manifest.pending"
+    pending.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    pending.replace(manifest_path)
+    print(f"ROUND READY {seed} {manifest_path}", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--seeds", type=int, nargs="+", default=SEEDS)
+    parser.add_argument("--include-arm", action="store_true",
+                        help="Add 48 variable-orientation candidates per seed for Park–Martin methods")
+    args = parser.parse_args()
+    if len(set(args.seeds)) != len(args.seeds) or min(args.seeds) < 0:
+        parser.error("Use unique, non-negative seeds")
+    output = args.output or (COMPARISON_DESTINATION if args.include_arm else DESTINATION)
+    robot = RobotModel()
+    grid = grid_views(robot)
+    with IsaacCamera(headless=True, depth=True) as camera:
+        for seed in args.seeds:
+            directory = output.resolve() / f"seed_{seed}"
+            manifest = directory / "manifest.json"
+            if manifest.is_file():
+                if args.include_arm and json.loads(manifest.read_text(encoding="utf-8-sig")).get(
+                        "acquisition") != "method_comparison":
+                    raise FileExistsError(f"Existing round has no arm-pose bank: {directory}")
+                print(f"Previously completed round {seed}", flush=True)
+                continue
+            capture_round(camera, grid, robot, seed, directory, include_arm=args.include_arm)
+
+
+if __name__ == "__main__":
+    main()

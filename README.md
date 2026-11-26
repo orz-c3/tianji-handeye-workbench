@@ -1,0 +1,143 @@
+# 天机 M6 主动手眼标定实验台
+
+双击桌面的 **天机手眼标定实验台**，或双击本目录的 **启动手眼标定.cmd**。在 **主方法** 中选择一个方法，然后选择 **副方法** 或 **无（仅运行主方法）**。副方法列表排除主方法。默认主方法是固定网格 CVG25，副方法是 NBV + CVG25。**视点预算** 可填写 1–48，含义是每轮每种方法尝试拍摄的次数，默认 48，失败也计数。6 个独立测试视点另计。默认使用 Isaac 实时采图，运行 10 轮，种子为 `7, 19, 42, 71, 101, 137, 256, 401, 731, 2023`。仅填写一个种子可运行一轮。预算小到无法标定时，报告仍保存已采记录，误差字段留空。
+
+## 从 GitHub 启动
+
+在 Windows 安装带 Tk 的 Python 3.10 或更新版本，在仓库根目录运行以下命令，即可用随仓库保存的 Isaac 图像复现一次 9 拍对比。首次运行桌面界面时，也可以点 **查看历史实验**，选择 `results/tianji/paired/20261126_130107_844937`，逐拍查看这次实验。
+
+```powershell
+python -m pip install -r requirements.txt
+python -m handeye.paired_experiment --backend replay --methods cvg25_grid cvg25_nbv --budget 9 --seeds 7 --captures results/tianji/paired/20261126_130107_844937
+python -m handeye.gui
+```
+
+选择 **Isaac 实时采图** 需要单独安装 Isaac Sim 6.2。Windows 默认安装位置为 `D:\Isaac\Sim`，其他位置可以通过环境变量 `ISAAC_SIM_PATH` 指定。完整历史图库、逐拍记录和对比报告可从 [v0.1.0 实验数据](https://github.com/orz-c3/tianji-handeye-workbench/releases/tag/v0.1.0) 下载。将 ZIP 解压到仓库根目录即可恢复原来的目录结构。
+
+- [桌面界面](handeye/gui.py) 和 [逐拍回放](handeye/playback.py)
+- [CVG25 标定求解](handeye/cvg25.py)、[固定网格规划](handeye/cvg25_views.py) 和 [RGB-D 信息增益选点](handeye/cvg25_nbv.py)
+- [Park–Martin 标定](handeye/vision.py)、[选点基线](handeye/policies.py) 和 [自定义策略入口](my_policy.py)
+- [48 拍对比实验报告](benchmarks/tianji/cvg25_nbv48_trial/实验报告.md) 和 [两种选点策略的交互流程图](Tianji/cvg25-components.html)
+
+## 复现配对实验
+
+- 保持默认采图方式并运行，就会**重新采图**。相同种子用于重建本轮视点和采图安排，新渲染的 RTX 图像和误差数值可能有细微变化。
+- 要**用原图重算**，采图方式选择 **回放已保存图库**。程序按所选方法匹配图库。两种 CVG25 使用原始十轮配对数据；包含 Park–Martin 的配置使用有可变手腕朝向和共同测试帧的图库。也可选择以前实时实验的结果目录或其中的 `captures` 目录，并填入相应种子。按实际选点保存的图库可复算原配置。
+- 运行后默认进入 **采图记录与逐步精度**。上栏是主方法，下栏是副方法，按拍摄先后列出成功和失败记录。点任一拍可定位相机图像和该步误差。每栏的 **播放 / 暂停** 单独控制。点 **一起播放** 可按相同拍次比较，点旁边的 **一起暂停** 可将两栏停在各自当前的拍次，两栏分别播放时也适用。播放键右侧的 **切换指标** 可依次查看本栏的平移误差（mm）、旋转误差（°）和留出重投影 RMSE（px）。顶部的 **统一切换指标** 可以同时切换两栏。**精度曲线总览** 显示所有轮次的汇总图。
+- **打开实验报告** 提供单方法或双方法的 HTML 报告。每次运行保存在 `results/tianji/paired/` 下独立的时间目录，包含 `实验报告.html`、按预算命名的精度图（如 `12点精度曲线.png`）、运行参数、每种方法的原图及逐拍数据。有相应增益记录时还会生成增益检验结果。
+
+实验台与 Isaac 场景均使用 **DAX 机身 + 天机 M6 V4 双臂**的整机外观。底盘、三组全向轮、腰、躯干和头部共用 DAX 归档中的 88 个外观部件。双臂的关节原点、转轴、限位、TCP 和固定相机来自实机描述 `Tianji/tianji.urdf`。实验腕相机固定在左侧 `TCP_Link_L`。对比器和实验台从同一份[整机外观 URDF](Tianji/tianji_full_appearance.urdf)加载网格。
+
+13 件原始机械臂 STL 已核实装配兼容性。左右上臂使用 Marvin 网格，将管段各加长 113 mm 以匹配 V4 的 400 mm 关节偏移。右腕外壳按局部 Z 轴旋转 180°，两个 Marvin 夹爪按法兰安装面固定，保留夹爪座和双指。机身按双肩中点对齐并保持水平，两套机身原肩距差 16.86 mm。上述部分为仿真外观适配；夹爪开度、腰、头和轮组在本实验中固定。碰撞和惯性沿用核实网格版本和天机描述，整机动力学与实物装配尺寸尚未验证。[13 件网格的来源和指纹](Tianji/meshes/sources.json)
+
+旧拼装版的独立备份为 [DAX_Marvin_before_Tianji.zip](backups/DAX_Marvin_before_Tianji.zip)，包含切换前的机器人、Isaac 场景、实验程序、数据和结果。要运行该版本，把 ZIP 解压到另一目录，再双击其中的 **启动手眼标定.cmd**。
+
+## 看机器人和相机
+
+- 双击桌面的 **双机器人模型对比** 或本目录的 **对比两个机器人模型.cmd**。左侧显示 DAX + Marvin 备份，右侧显示 DAX + 天机 M6 V4。两边使用相同双臂关节角和比例尺，轮组对齐地面。鼠标在任一侧左键拖动可同步环绕，滚轮同步缩放。[对比预览](Tianji/对比预览.png)
+- 用其他 URDF 查看器打开 `Tianji/tianji_full_appearance.urdf`。移动项目时，保留同级的 `Tianji` 与 `DAX_Marvin` 两个目录以及里面的网格。`Tianji/tianji_verified_meshes.urdf` 另存了只装已核实部件的版本。
+- 程序里的三维姿态视图支持按住鼠标左键拖动环绕，滚轮缩放。选择另一条采图记录会切换机械臂姿态。
+- 在 Isaac Sim 里打开 `Tianji/HandEye_Lab.usda` 可查看完整标定场景。自由视角为 **Perspective**，按住 **Alt + 鼠标左键** 拖动可环绕，中键拖动可平移，滚轮缩放。选中 Stage 中的机器人再按 **F** 可对焦。选择 **WristCamera** 可查看传感器视线。
+- 标定台采用左腕相机和固定标定板。每次采图由程序把机械臂设置到目标关节角。底座和支架固定，右臂停放，场景中的机器人采用运动学定位。候选点检查关节范围、工作区和标定板可见范围，视点之间直接切换。研究对象是选点和标定精度，路径规划、接触动力学和电机控制需用相应实验另行验证。
+
+## 写自己的选点函数
+
+编辑根目录中的 **my_policy.py**，入口为 `select_next(state, rng)`。返回 `state.candidates` 中某个视点的整数 `id`。在「实验方法」中选择「我的选点策略」后，运行时会使用保存后的代码。文件初始调用可运行的信息增益基线。
+
+| 策略可读的输入 | 内容 |
+| --- | --- |
+| `state.observations` | 每个成功观测的关节角、同步TCP 位姿、角点 ID、三维板点、二维像素、PnP 板位姿、单帧重投影误差 |
+| `state.candidates` | 剩余视点的 ID、7 个关节角和候选TCP 位姿 |
+| `state.T_gripper_camera`、`state.T_base_board` | 基于已采帧的手眼和标定板位姿估计 |
+| `state.remaining_budget`、`rng` | 剩余采图次数和可复现的随机数发生器 |
+
+采用 Park–Martin 的方法按固定种子先留出 6 个测试视点，再从采集池获取至少 5 个有效初始观测。随后每次执行「策略选点 → 获取该视点图像与TCP 位姿 → ChArUco 检测和 PnP → 更新外参」。一次检测失败也消耗一帧预算，并从候选池中移除该视点。回放模式只在选中某个视点后读取那一帧。
+
+### 视点和坐标
+
+所有矩阵采用 `T_A_B` 表示从 B 到 A 的变换，使用列向量、米和弧度。基座为 `Link_Base`，策略接口中的 gripper 表示左臂工具中心坐标系 `TCP_Link_L`，相机为 OpenCV 光学坐标系，x 向右、y 向下、z 向前。目标外参是 `X = T_gripper_camera`。固定板的基座位姿为 `Y = T_base_board`。每帧应满足 `T_base_gripper @ X @ T_camera_board ≈ Y`。
+
+相机分辨率为 640 × 480，已知内参为 fx = fy = 575、cx = 319.5、cy = 239.5，采用无畸变相机。ChArUco 板有 8 × 6 个方格，方格边长 25 mm，标记边长 18 mm，字典为 DICT_4X4_50，原点在板面的左上角。Park–Martin 的每个有效视点需至少 6 个可用非共线角点，PnP 检查正深度、朝向和重投影误差。独立 CVG25 用实测中心角点和有效深度接受采图。两者共用独立留出视点的重投影评估。
+
+### 选择实验方法
+
+桌面上主方法和副方法分别从六个方法中选择。单方法也有逐帧记录、精度曲线和报告。设置两个方法时，请按相同轮次与拍次比较。固定网格方法和可变朝向的 Park–Martin 方法使用各自的候选位置，共用同轮测试图；跨这两种标定流程比较时，误差同时受选点和求解器影响。
+
+| 方法 | 怎样采图 | 怎样标定 |
+| --- | --- | --- |
+| 信息增益（NBV） | 初始采图后，根据当前估计给剩余视点打分，逐次选择下一张的位置 | RGB 角点估计板位姿，Park–Martin 结合多次 TCP 运动求解 |
+| CVG25（固定网格 RGB-D） | 拍摄前确定笛卡尔网格与工具朝向，按预排顺序拍完全部位置 | 从中心像素和同步轴向深度恢复三维点，结合已知基座参考点及 TCP 位姿配准，估计外参和深度倍率 |
+| 信息增益 NBV + CVG25（RGB-D） | 共用固定组的起始顺序，取得初始解后按 RGB-D 联合信息增益逐点决定下一张，在同一网格内拍完 | 与固定组共用 CVG25 的中心角点检测、Nelder–Mead 深度倍率搜索和 SVD 三维配准 |
+
+CVG25 针对天机工作空间设定 4 × 4 × 3 个格点，基座坐标 X 为 0.52–0.64 m，Y 为 0.12–0.24 m，Z 为 0.38–0.46 m，各方向步长为 40 mm。全程采用同一 TCP 朝向。固定组按仓库的网格展平顺序遍历 48 点。手动调小预算时，固定组从原顺序等距抽取相应数量的格点，主动组使用相同的初始化顺序，随后在剩余的完整网格中选点。每个尝试过的位置都从该组候选池移除。
+
+两组都需要至少 3 组有效且不共线的对应点才能初始化。完整网格的前 3 个位置只沿 Z 轴变化，所以两组继续按原顺序拍摄，直到能解出外参和深度倍率。取得初始解后，主动组用当前估计预测每个剩余点的板心像素和原始轴向深度，给手眼外参 6 维和对数深度倍率 1 维建立局部 Fisher 信息矩阵。每次选择预期联合熵下降最多的预测可见点。所有剩余位置都无法评分时，主动组取剩余编号最小的点继续采集。[RGB-D 选点代码](handeye/cvg25_nbv.py)
+
+评分把像素横、纵测量的标准差各设为 0.5 px，轴向深度的标准差设为 1 mm，三个分量按独立噪声加权。这些值是本实验预设的相对权重，尚未经该相机的独立重复测量标定。实际的 CVG25 求解器仍以三维点对的配准误差拟合外参和深度倍率。
+
+CVG25 在本台架使用 ChArUco 中心角点 ID 17，其板面坐标为 (0.100, 0.075, 0) m，夹具给出的 `Link_Base` 坐标为 (1.120, 0.150, 0.525) m。使用实物时需实测这个基座坐标。已识别的中心角点和同帧深度图供求解器使用，校正深度等于原始轴向深度乘以输出倍率。中心未检出或中心深度无效的帧会计入失败并显示原因。留出评估使用独立图像中检测到的板角点。
+
+CVG25 的外参求解沿用上游的眼在手 RGB-D 配准流程。Nelder–Mead 从深度倍率 1.0 开始搜索。每尝试一个倍率，先用它校正深度，再用 SVD 求出最匹配这批三维点对的旋转和平移，以点对之间的均方根距离评估该倍率。最终输出相机相对 TCP 的位姿和深度倍率。此前天机版生成的结果使用深度倍率的解析最小二乘解。[上游求解代码（固定版本）](https://github.com/cvg25/hand-eye_calibration/blob/0352691baa1dc232feb22fdd20426db0a1c58106/calibrate.py#L132-L188) · [MIT 许可证](third_party/cvg25/LICENSE)
+
+### 三种数据来源
+
+- **Isaac 回放** 随方法自动选用相应的整机图库。两种 CVG25 方法共用网格图库，候选池与常规测试视点独立。选中一个位置后才读取其 RGB-D。固定图库内，改变种子会改变选用的测试视点，重复使用同一图库时每个格点的训练图像相同。要做多轮独立采图，可为每轮新采一套网格数据，在同一轮内供两种策略配对使用。原有纯 RGB 数据集仍可显式指定给 Park–Martin。
+- **Isaac 实时采图** 渲染本轮新图。小预算、单方法和跨候选集合对比按方法实际选中的点拍摄，同一轮重复选中同一位置可共享第一次拍到的观测。两种 CVG25 方法均取满 48 点时，沿用完整网格配对采集流程。CVG25 读取同步 RGB 和以米为单位的轴向深度。
+- **快速针孔仿真** 通过 URDF 正运动学和已知几何生成带像素噪声、亮度变化和模糊的板面图像。CVG25 模式下的深度来自像素射线与有限板面的交点。这个渲染器只绘制板面。
+
+命令行在本目录运行。默认的 `auto` 随方法选择 `datasets/tianji_full_body_rgbd` 或 `datasets/tianji_cvg25_grid_rgbd`，缺少清单时使用针孔仿真。桌面实验台默认实时重新拍摄。结果页显示实际来源。
+
+```powershell
+python -m handeye.paired_experiment --backend isaac-live
+python -m handeye.paired_experiment --backend replay
+python -m handeye.paired_experiment --methods cvg25_grid cvg25_nbv --budget 12 --seeds 7 --backend replay
+python -m handeye.paired_experiment --methods random --budget 8 --seeds 7 --backend pinhole
+python -m handeye.experiment --backend replay --method information --seed 2023 --budget 12
+python -m handeye.benchmark --backend replay --methods cvg25_grid cvg25_nbv --seeds 7 --budget 48
+D:\Isaac\Sim\python.bat -m handeye.experiment --backend isaac-live --method cvg25_grid --budget 48
+D:\Isaac\Sim\python.bat -m handeye.experiment --backend isaac-live --method cvg25_nbv --budget 48
+```
+
+桌面实验台使用 Python、NumPy、SciPy、Pillow 和 Isaac 随附的 OpenCV。移到其他机器时，轻量模式需要 Python 3.10+、NumPy、Pillow、Tk 和含 aruco 模块的 OpenCV 4.8+，两种 CVG25 方法还需要 SciPy，配对实验绘图需要 Matplotlib。Isaac 后端使用本机的 Isaac Sim 6.2。
+
+## 怎么判断选点是否有效
+
+`results/tianji/<运行编号>/summary.json` 保存最终手眼矩阵及主要误差。`curve.csv` 保存每一次采图后的误差，可比较相同预算下的精度或达到同一精度需要的帧数。`images/`、`measurements.json` 保存选中的图片、TCP 姿态和检测结果。批量运行的跨种子比较在 `benchmarks/tianji/<运行编号>/comparison.csv`。
+
+CVG25 的 `images/depth_*.npy` 是与 RGB 图同分辨率的原始轴向深度图。`measurements.json` 保存每个有效视点的中心像素与采样深度，`summary.json` 保存固定参考点、深度倍率 `depth_scale` 和三维配准 RMSE（`registration_rmse_m`，米）。实验台以毫米显示该配准误差。
+
+两种网格方法在每次拍摄前向 `decisions.jsonl` 写入所选视点与决策阶段。NBV 在线选点阶段额外写入候选得分和所选点的 `predicted_gain`，单位为 nat。固定组的预排列表保存在 `acquisition_plan.json`。全部拍摄结束后统一计算 `curve.csv` 中的 `heldout_reduction_px`，即前一步减本步的留出误差，保留误差变大时的负值。首次形成可评估估计前该字段为空。有估计后采图失败，原估计继续使用，改善量为零。桌面点击 NBV 采图记录可查看该步的预测和实测值。
+
+在同一轮两组确实使用相同格点观测和相同求解器时，第 48 步的最终解应在数值精度内一致。比较每步精度、曲线和达标拍数可以判断哪种顺序更早得到可用标定。可用拍前预测增益和实际留出误差下降量检验分数的预测能力，分析时应区分有效且更新了估计的步骤（`fit_updated`）与检测失败的步骤。单条轨迹上的相关性还受剩余候选和采图阶段影响，比较同一历史状态的所有候选可进一步检验选点排序。
+
+- **平移误差（mm）和旋转误差（°）** 衡量估计外参与仿真中安装外参的偏差。仿真真值只参与仿真生成和事后评估。
+- **留出重投影 RMSE（px）** 使用已采帧估计出的 X、Y，把已知板点投影到 6 个独立视点，与那里实际检测到的角点比较。每次运行在完成全部策略决策后才处理留出帧。检测成功数与失败原因也保存在摘要中。
+- **单帧 PnP RMSE（px）** 反映该张图像本身的板位姿拟合质量。策略比较优先使用独立留出误差及外参误差。
+
+## 四篇文献怎么接入
+
+下面的接口支持改写评分函数和奖励。随机选点、TCP 位姿多样性和局部信息增益是实验对照。已有基线和强化学习接口均属于本项目的实现。
+
+| 文献 | 在本实验台可改的部分 |
+| --- | --- |
+| CRV 2023，*Next-Best-View Selection for Robot Eye-in-Hand Calibration* | 论文按手眼和板位姿的 12 维联合熵降选点。本项目的 RGB-D NBV 把这个思路用于手眼外参和深度倍率的 7 维联合熵降。原有 Park–Martin 基线按消去板位姿后的手眼边际信息选点。[论文](https://doi.org/10.1109/CRV60082.2023.00028) |
+| *The Visual Computer* 2023，*Active hand-eye calibration via online accuracy-driven next-best-view selection* | 可在策略中实现论文的在线离散视点质量场，结合不确定度与机械臂姿态多样性，按每次新增观测更新。期刊卷期为 2023 年，在线发表于 2022 年。[DOI](https://doi.org/10.1007/s00371-021-02336-7) |
+| *Advanced Engineering Informatics* 2025，*A data-efficient and general-purpose hand–eye calibration method for robotic systems using next best view* | 使用相同初始化、留出视点和采图预算对比数据效率，按累计帧数绘制精度曲线。论文对应的方法可作为独立策略加入。[DOI](https://doi.org/10.1016/j.aei.2025.103432) |
+| *Industrial Robot* 2026，*NBP-CalibDRL* | 论文包含聚类初始化、DRL 视距调整与价值学习。这里提供固定候选池的离散选点环境和动作掩码；选择动作可以改变相机位置、朝向和距板距离。精确复现其动作定义、网络和训练流程属于后续算法工作。期刊卷期为 2026 年，在线发表于 2025 年。[DOI](https://doi.org/10.1108/IR-12-2024-0556) |
+
+### 训练接口
+
+`handeye.rl_env.HandEyeEnv` 提供 `reset` 和 `step`。示例奖励使用已采视点的留一交叉验证误差改善量，扣除采图成本和检测失败惩罚。留出测试图像和仿真外参不参与奖励。用动作掩码限制策略采样，然后接入自己的训练器。
+
+```python
+import numpy as np
+from handeye.rl_env import HandEyeEnv
+
+env = HandEyeEnv(budget=12)
+obs, info = env.reset(seed=7)
+done = False
+while not done:
+    view_id = int(np.flatnonzero(obs["action_mask"])[0])
+    obs, reward, terminated, truncated, info = env.step(view_id)
+    done = terminated or truncated
+```

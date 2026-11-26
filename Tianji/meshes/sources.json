@@ -1,0 +1,107 @@
+{
+  "archive": "Marvin_Description.zip",
+  "meshes": [
+    {
+      "link": "Base_L",
+      "source": "Marvin_Description/meshes/marvin_pro/meshes/m6/Base_L.STL",
+      "file": "Base_L.STL",
+      "sha256": "f22c309ed8cacd2fc776e2f72a2fc5618d9da84315267377edd3205e91ebbcb5",
+      "triangles": 4090
+    },
+    {
+      "link": "Link1_L",
+      "source": "Marvin_Description/meshes/marvin_pro/meshes/m6/Arm_L1_Link.STL",
+      "file": "Link1_L.STL",
+      "sha256": "d00097eec49600a4111ee5a124d6636f50ea09a7a1dc8486d98f4370dde7a932",
+      "triangles": 11270
+    },
+    {
+      "link": "Link2_L",
+      "source": "Marvin_Description/meshes/marvin_pro/meshes/m6/Arm_L2_Link.STL",
+      "file": "Link2_L.STL",
+      "sha256": "4776a6a2086ddc61b1643aff93386e545baccef2751db29d863fe027a76f325e",
+      "triangles": 25574
+    },
+    {
+      "link": "Link4_L",
+      "source": "Marvin_Description/meshes/marvin_pro/meshes/m6/Arm_L4_Link.STL",
+      "file": "Link4_L.STL",
+      "sha256": "77f18566339f38acac1785fae517b05ff1e5247b95404ce26536d215bbed9cd7",
+      "triangles": 25268
+    },
+    {
+      "link": "Link5_L",
+      "source": "Marvin_Description/meshes/marvin_pro/meshes/m6/Arm_L5_Link.STL",
+      "file": "Link5_L.STL",
+      "sha256": "573f15ee62b0a9b2d62aceeb756800fd86969a685535e91416b73d51f1c57613",
+      "triangles": 23520
+    },
+    {
+      "link": "Link6_L",
+      "source": "Marvin_Description/meshes/marvin_pro/meshes/m6/Arm_L6_Link.STL",
+      "file": "Link6_L.STL",
+      "sha256": "b6b7570d8ebf1d2acb01baf8941b892f5a5f72aaa05503ab8340da8a2a7b2c13",
+      "triangles": 6216
+    },
+    {
+      "link": "Link7_L",
+      "source": "Marvin_Description/meshes/marvin_pro/meshes/m6/Arm_L7_Link.STL",
+      "file": "Link7_L.STL",
+      "sha256": "126cc7d41c37049ce34d2636bfe2d460c21e3429ed080877d1c5e983109ef798",
+      "triangles": 51142
+    },
+    {
+      "link": "Base_R",
+      "source": "Marvin_Description/meshes/marvin_pro/meshes/m6/Base_R.STL",
+      "file": "Base_R.STL",
+      "sha256": "f22c309ed8cacd2fc776e2f72a2fc5618d9da84315267377edd3205e91ebbcb5",
+      "triangles": 4090
+    },
+    {
+      "link": "Link1_R",
+      "source": "Marvin_Description/meshes/marvin_pro/meshes/m6/Arm_R1_Link.STL",
+      "file": "Link1_R.STL",
+      "sha256": "fdb1075fe0b41e5c2cb7c2fe13c9d2e62ff4dd6eb540ea841b8603db28369dd0",
+      "triangles": 11270
+    },
+    {
+      "link": "Link2_R",
+      "source": "Marvin_Description/meshes/marvin_pro/meshes/m6/Arm_R2_Link.STL",
+      "file": "Link2_R.STL",
+      "sha256": "53eb9fc69c939d2ebd4f32c1df341c1c42bc3d9d0911db0c9fcee70aa2701b34",
+      "triangles": 25574
+    },
+    {
+      "link": "Link4_R",
+      "source": "Marvin_Description/meshes/marvin_pro/meshes/m6/Arm_R4_Link.STL",
+      "file": "Link4_R.STL",
+      "sha256": "77f18566339f38acac1785fae517b05ff1e5247b95404ce26536d215bbed9cd7",
+      "triangles": 25268
+    },
+    {
+      "link": "Link5_R",
+      "source": "Marvin_Description/meshes/marvin_pro/meshes/m6/Arm_R5_Link.STL",
+      "file": "Link5_R.STL",
+      "sha256": "2de51a340695c89b2fd58b1171dfacc4d85aa4e6cd50879e021a2d0bde8599a8",
+      "triangles": 23932
+    },
+    {
+      "link": "Link7_R",
+      "source": "Marvin_Description/meshes/marvin_pro/meshes/m6/Arm_R7_Link.STL",
+      "file": "Link7_R.STL",
+      "sha256": "6eb75b059ff383e90a153be840bcce84b23d8f8afd074b1bc9dfec1b18c2351f",
+      "triangles": 51546
+    }
+  ],
+  "missing": {
+    "Link3_L": "V4 的第 3 关节偏移为 400 mm，包内 M6 对应 287 mm 的版本。",
+    "Link3_R": "V4 的第 3 关节偏移为 400 mm，包内 M6 对应 287 mm 的版本。",
+    "Link6_R": "包内 M6 右第 6 节的局部质心和惯性与 V4 定义不符，缺少可核实安装方向的网格。",
+    "TCP_Link_L": "两个压缩包均未提供此 STL。",
+    "TCP_Link_R": "两个压缩包均未提供此 STL。"
+  },
+  "upstream_family": "M6-S-L/R-CCS-696-V4",
+  "target_family": "M6-S-L/R-CCS-809-V4.0",
+  "upstream_model": "https://github.com/KLMmotion/marvin_pro_moveit/tree/main/src/marvin_description/urdf",
+  "verification": "13 个归档网格字节原样保留。通过对应连杆在两份描述中的质量、质心、局部惯性和网格原点核实安装兼容性。"
+}

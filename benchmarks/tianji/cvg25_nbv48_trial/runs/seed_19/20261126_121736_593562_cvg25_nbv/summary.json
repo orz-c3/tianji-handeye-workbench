@@ -1,0 +1,116 @@
+{
+  "model_id": "tianji_m6_v4",
+  "urdf_sha256": "90ec82fb9daa23dc7d7a20db1e4d5400ae7014b60541b6e93191f2d91efe5b1d",
+  "base_frame": "Link_Base",
+  "appearance": "tianji_full_appearance.urdf",
+  "appearance_urdf_sha256": "c6f5d8370cc89fdc30fa7c1466edbd2227e26802e57f44136f0ac9885b03c019",
+  "gripper_frame": "TCP_Link_L",
+  "camera_frame": "WristCamera (OpenCV optical)",
+  "backend": "Isaac RTX replay",
+  "method": "cvg25_nbv",
+  "policy": "rgbd_joint_information",
+  "solver": "cvg25",
+  "budget": 48,
+  "seed": 19,
+  "scene_seed": null,
+  "successes": 42,
+  "heldout_ids": [
+    24,
+    10,
+    5,
+    4,
+    25,
+    12
+  ],
+  "heldout_successes": 5,
+  "heldout_failures": [
+    {
+      "id": 5,
+      "reason": "Fewer than six usable ChArUco corners or collinear detections"
+    }
+  ],
+  "translation_mm": 0.11093564544632736,
+  "rotation_deg": 0.02263511763122099,
+  "heldout_rmse_px": 0.16233644596079444,
+  "K": [
+    [
+      575.0,
+      0.0,
+      319.5
+    ],
+    [
+      0.0,
+      575.0,
+      239.5
+    ],
+    [
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "T_gripper_camera": [
+    [
+      0.9937848251709428,
+      -0.09034748751153203,
+      -0.06503116760686087,
+      0.015089270796746716
+    ],
+    [
+      0.08660137917141397,
+      0.9945362676847543,
+      -0.05829076586636402,
+      -0.1049542920229402
+    ],
+    [
+      0.06994227895605809,
+      0.05229668976170334,
+      0.9961792679304262,
+      0.08495258456884205
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "T_base_board": [
+    [
+      1.3513457597835266e-05,
+      5.192493673236132e-06,
+      0.9999999998952104,
+      1.1199762421289627
+    ],
+    [
+      -0.9999999689725646,
+      -0.0002487412734563542,
+      1.3514748767822576e-05,
+      0.2500118594480714
+    ],
+    [
+      0.0002487413436056266,
+      -0.9999999690504073,
+      5.189132157931976e-06,
+      0.5999748465390209
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "reference_point_base": [
+    1.12,
+    0.15,
+    0.5249999999999999
+  ],
+  "reference_corner_id": 17,
+  "depth_type": "distance_to_image_plane",
+  "depth_unit": "m",
+  "depth_scale_optimizer": "Nelder-Mead",
+  "depth_scale_initial": 1.0,
+  "depth_scale": 1.00009765625,
+  "registration_rmse_m": 0.00012087036198333977
+}
