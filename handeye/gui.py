@@ -127,7 +127,6 @@ class ExperimentWindow:
         self.tabs.add(self.robot_tab, text="机器人三维视图")
         tools = ttk.Frame(self.robot_tab)
         tools.pack(side="bottom", fill="x", padx=4, pady=4)
-        ttk.Button(tools, text="对比两个机器人模型", command=self.compare_models).pack(side="left", padx=(0, 6))
         scene = ROOT / "Open_HandEye_Isaac.cmd"
         if scene.is_file():
             ttk.Button(tools, text="查看 Isaac 机器人场景", command=lambda: self.open_path(scene)).pack(side="left")
@@ -322,13 +321,6 @@ class ExperimentWindow:
 
     def set_preview_pose(self, q):
         self.pose = q
-
-    def compare_models(self):
-        try:
-            subprocess.Popen([sys.executable, "-m", "handeye.compare_models"], cwd=ROOT,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        except OSError as exc:
-            messagebox.showerror("打开模型对比失败", str(exc))
 
     def locate_policy(self):
         subprocess.Popen(["explorer.exe", f"/select,{ROOT / 'my_policy.py'}"])

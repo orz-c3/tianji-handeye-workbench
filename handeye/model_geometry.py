@@ -34,7 +34,6 @@ def _mesh_triangles(link, geometry):
 def build_appearance():
     """Write a portable-relative visual URDF; retain Tianji joints and verified collision data."""
     from .arm_appearance import arm_elements, build_upper_arms
-    from .body_appearance import body_elements
 
     build_upper_arms()
     tree = ET.parse(URDF_PATH.with_name("tianji_verified_meshes.urdf"))
@@ -42,7 +41,11 @@ def build_appearance():
     for name in ("Link_Base", "Link_Stand"):
         for visual in links[name].findall("visual"):
             links[name].remove(visual)
-    for owner, visual in (*body_elements(), *arm_elements()):
+    # The CAD mounting poses for the fixed chassis, wheels and grippers
+    # are expressed directly in the named Tianji link frames.
+    for mount in ET.parse(URDF_PATH.parent / "appearance" / "mounts.xml").findall("link"):
+        links[mount.get("name")].extend(mount.findall("visual"))
+    for owner, visual in arm_elements():
         links[owner].append(visual)
     ET.indent(tree, space="  ")
     tree.write(APPEARANCE_PATH, encoding="utf-8", xml_declaration=True)
