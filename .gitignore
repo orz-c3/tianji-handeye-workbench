@@ -7,12 +7,7 @@ __pycache__/
 
 # Bulk captures and run history are distributed as release archives.
 /datasets/
-/results/*
-!/results/tianji/
-/results/tianji/*
-!/results/tianji/paired/
-/results/tianji/paired/*
-!/results/tianji/paired/20261126_130107_844937/
+/results/
 
 /benchmarks/**
 !/benchmarks/**/

@@ -4,15 +4,22 @@
 
 ## 从 GitHub 启动
 
-在 Windows 安装带 Tk 的 Python 3.10 或更新版本，在仓库根目录运行以下命令，即可用随仓库保存的 Isaac 图像复现一次 9 拍对比。首次运行桌面界面时，也可以点 **查看历史实验**，选择 `results/tianji/paired/20261126_130107_844937`，逐拍查看这次实验。
+继续设计算法时，可先读[算法研究接力](算法研究接力.md)，其中整理了正式对比的实验记录、代码入口和待验证的问题。
+
+在 Windows 安装带 Tk 的 Python 3.10 或更新版本，在仓库根目录运行以下命令启动实验台。
 
 ```powershell
 python -m pip install -r requirements.txt
-python -m handeye.paired_experiment --backend replay --methods cvg25_grid cvg25_nbv --budget 9 --seeds 7 --captures results/tianji/paired/20261126_130107_844937
 python -m handeye.gui
 ```
 
-选择 **Isaac 实时采图** 需要单独安装 Isaac Sim 6.2。Windows 默认安装位置为 `D:\Isaac\Sim`，其他位置可以通过环境变量 `ISAAC_SIM_PATH` 指定。完整历史图库、逐拍记录和对比报告可从 [v0.1.0 实验数据](https://github.com/orz-c3/tianji-handeye-workbench/releases/tag/v0.1.0) 下载。将 ZIP 解压到仓库根目录即可恢复原来的目录结构。
+要用原图复现正式的 **每组 48 拍 × 10 轮**对比，从 [v0.1.0 实验数据](https://github.com/orz-c3/tianji-handeye-workbench/releases/tag/v0.1.0) 下载 `benchmarks-01.zip` 和 `benchmarks-02.zip`，解压到仓库根目录，再运行以下命令。比较两种方法的早期表现，可以直接读取该次运行的逐拍曲线。
+
+```powershell
+python -m handeye.paired_experiment --backend replay --methods cvg25_grid cvg25_nbv --budget 48 --captures benchmarks/tianji/cvg25_nbv48_trial/captures
+```
+
+要生成新观测，在界面选择 **Isaac 实时采图** 或 **快速针孔仿真**。实时采图使用 Isaac Sim 6.2，Windows 默认位置为 `D:\Isaac\Sim`，可通过 `ISAAC_SIM_PATH` 指定其他安装位置。针孔模式使用本地 Python 生成模拟观测，两种模式都可以直接从源码启动。
 
 - [桌面界面](handeye/gui.py) 和 [逐拍回放](handeye/playback.py)
 - [CVG25 标定求解](handeye/cvg25.py)、[固定网格规划](handeye/cvg25_views.py) 和 [RGB-D 信息增益选点](handeye/cvg25_nbv.py)
