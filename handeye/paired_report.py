@@ -106,7 +106,7 @@ def summarize(trial, config=None):
     if len(methods) not in (1, 2) or len(set(methods)) != len(methods) or any(m not in LABELS for m in methods):
         raise ValueError("报告需要一或两种不同的实验方法")
     if not seeds or len(set(seeds)) != len(seeds):
-        raise ValueError("报告至少需要一组结果，每轮种子必须唯一")
+        raise ValueError("报告需要至少一组结果，每组记录只能出现一次")
 
     pairs, all_curves = [], []
     for seed in seeds:
@@ -208,7 +208,7 @@ def plot(trial, data, result, audit=None):
         samples = data[:, :, :, k]
         finite = samples[np.isfinite(samples)]
         if not finite.size:
-            ax.text(.5, .5, "本轮预算内尚无可评估数值", ha="center", transform=ax.transAxes)
+            ax.text(.5, .5, "当前预算内尚无可评估数值", ha="center", transform=ax.transAxes)
         if finite.size and np.all(finite > 0):
             ax.set_yscale("log")
             lo, hi = ax.get_ylim()
@@ -220,7 +220,7 @@ def plot(trial, data, result, audit=None):
         ax.grid(True, alpha=.2)
         ax.spines[["top", "right"]].set_visible(False)
     axes[0].legend(frameon=False)
-    curve_title = f"{len(data)} 轮平均误差与各轮四分位区间" if len(data) > 1 else f"种子 {result['seeds'][0]} 的逐步误差"
+    curve_title = f"{len(data)} 组平均误差与四分位区间" if len(data) > 1 else "每次选点后的误差"
     fig.suptitle(f"{budget} 点手眼标定   |   {curve_title}", fontsize=15)
     fig.savefig(trial / curve_name(budget), dpi=165)
     plt.close(fig)
@@ -245,7 +245,8 @@ def plot(trial, data, result, audit=None):
             ax.scatter([r["predicted_gain"] for r in samples],[r["heldout_reduction_px"] for r in samples],
                        s=12,alpha=.5,marker=mark,color=color,label=label)
         ax.axhline(0,lw=.7,color=colors[0])
-        ax.set(title=f"{title}  |  平均 ρ = {rho}", xlabel="拍摄前的预测信息增益（nat）")
+        correlation_label = "平均 ρ" if len(result["seeds"]) > 1 else "ρ"
+        ax.set(title=f"{title}  |  {correlation_label} = {rho}", xlabel="拍摄前的预测信息增益（nat）")
         ax.spines[["right","top"]].set_visible(False)
     axes[0].set_ylabel("增加一帧后的留出误差下降量（px）")
     axes[0].legend(frameon=False)
@@ -279,7 +280,7 @@ def _write_report(trial, result, audit, config):
     budget = result["budget"]
     paired = len(methods) == 2
     names = [LABELS[m] for m in methods]
-    source = {"isaac-live": "Isaac 逐轮重新采集", "replay": "回放已有图库", "pinhole": "快速针孔仿真"}.get(
+    source = {"isaac-live": "Isaac 重新采集", "replay": "回放已有图库", "pinhole": "快速针孔仿真"}.get(
         config.get("backend"), "历史实验记录")
     title = f"{budget} 点手眼标定{'配对' if paired else '单方法'}实验报告"
     roles = ["主方法", "副方法"]
@@ -292,13 +293,18 @@ def _write_report(trial, result, audit, config):
         values = []
         for k in METRICS:
             measured = [p[m]["final"][k] for p in result["pairs"] if p[m]["final"][k] is not None]
-            values.append(f"{_format(np.mean(measured), 4 if k == 'rotation_deg' else 3)}（{len(measured)} 轮）"
-                          if measured else "尚无估计")
+            number = _format(np.mean(measured), 4 if k == "rotation_deg" else 3) if measured else "尚无估计"
+            if rounds > 1 and measured:
+                number += f"（{len(measured)} 组）"
+            values.append(number)
         summary_rows.append([name, f"{valid}/{rounds * budget}", *values])
         hits = []
         for stat in ("first_0_5mm_0_05deg", "stable_0_5mm_0_05deg"):
             item = result[stat][m]
-            hits.append(f"{_median_text(item)} 次（{item['n']}/{rounds} 轮）" if item["n"] else f"未达标（0/{rounds} 轮）")
+            hit = f"第 {_median_text(item)} 拍" if item["n"] else "未达标"
+            if rounds > 1:
+                hit += f"（{item['n']}/{rounds} 组）"
+            hits.append(hit)
         accuracy_rows.append([name, *hits])
     summary_table = _table(["方法", "有效采图", *AXIS_LABELS], summary_rows)
     accuracy_table = _table(["方法", "首次达标", "从此持续达标"], accuracy_rows)
@@ -306,28 +312,34 @@ def _write_report(trial, result, audit, config):
     for step in _tick_steps(budget):
         cp = result["checkpoints"].get(step, {})
         for m, name in zip(methods, names):
-            row = [step, name, cp.get("n", 0)]
+            row = [step, name]
+            if rounds > 1:
+                row.append(cp.get("n", 0))
             row.extend(_format(cp.get(m, {}).get(k), 4 if k == "rotation_deg" else 3) for k in METRICS)
             by_step.append(row)
-    checkpoint_table = _table(["累计拍数", "方法", "可评估轮数", *AXIS_LABELS], by_step)
-    by_seed = []
-    for p in result["pairs"]:
+    checkpoint_table = _table(["累计拍数", "方法", *(["可评估组数"] if rounds > 1 else []), *AXIS_LABELS], by_step)
+    run_rows = []
+    for index, p in enumerate(result["pairs"], start=1):
         for m, name in zip(methods, names):
             entry = p[m]
             folder = entry["run_folder"]
-            by_seed.append([p["seed"], name, f"{entry['successes']}/{budget}",
-                            f"{p['valid_holdout']}/{p['total_holdout']}",
-                            _link(f"{folder}/curve.csv", "逐次指标"), _link(f"{folder}/summary.json", "标定参数"),
-                            _link(f"{folder}/images", "采图")])
-    run_table = _table(["种子", "方法", "有效采图", "有效测试图", "精度", "结果", "图像"], by_seed)
+            row = [f"第 {index} 组"] if rounds > 1 else []
+            order_file = "decisions.jsonl" if (trial / folder / "decisions.jsonl").is_file() else "actions.json"
+            row.extend([name, f"{entry['successes']}/{budget}", f"{p['valid_holdout']}/{p['total_holdout']}",
+                        _link(f"{folder}/{order_file}", "逐拍选点"), _link(f"{folder}/curve.csv", "逐次指标"),
+                        _link(f"{folder}/summary.json", "标定参数"), _link(f"{folder}/images", "采图")])
+            run_rows.append(row)
+    run_table = _table([*(["数据组"] if rounds > 1 else []), "方法", "有效采图", "有效测试图",
+                        "算法选点顺序", "精度", "结果", "图像"], run_rows)
     gain = ""
     if "cvg25_nbv" in methods:
         count = sum(p["selected_gain_count"] for p in result["pairs"])
         rho = result["selected_gain_mean_within_run_spearman"]
         gain = "<h2>预测信息增益与实际改善</h2>"
         if count:
-            gain += (f"<p>主动组有 {count} 次选点同时记录了预测增益和留出误差变化。逐轮计算两者的 Spearman "
-                     f"相关系数，可计算轮次的平均值为 {_format(rho)}。误差下降量按上一步减去本步计算。</p>")
+            correlation = "各组可计算的 Spearman 相关系数均值" if rounds > 1 else "Spearman 相关系数"
+            gain += (f"<p>主动选点中有 {count} 次同时记录了预测增益和留出误差变化。"
+                     f"{correlation}为 {_format(rho)}。误差下降量按上一步减去本步计算。</p>")
         else:
             gain += "<p>本次预算内可同时评估预测增益和留出误差变化的选点为 0 次。</p>"
         if audit and audit["states"]:
@@ -351,28 +363,40 @@ def _write_report(trial, result, audit, config):
     bank = Path(bank_name) if bank_name else trial / "captures"
     if not bank.is_absolute():
         bank = trial / bank
-    if bank.is_dir():
-        try:
-            relative_bank = Path(os.path.relpath(bank, trial)).as_posix()
-        except ValueError:
-            relative_bank = bank.as_uri()
-        links.append(_link(relative_bank, "原始图库"))
+    for index, record in enumerate(result["pairs"], start=1):
+        key = f"seed_{record['seed']}"
+        candidates = (bank, bank / key, bank / "captures" / key)
+        group = next((path for path in candidates if (path / "manifest.json").is_file()), None)
+        if group is not None:
+            try:
+                relative_bank = Path(os.path.relpath(group, trial)).as_posix()
+            except ValueError:
+                relative_bank = group.as_uri()
+            label = f"第 {index} 组原始图库" if rounds > 1 else "原始图库"
+            links.append(_link(relative_bank, label))
     raw_links = "　·　".join(links)
     if config.get("backend") == "pinhole":
-        reproduce = "在实验台选择快速针孔仿真，并输入相同的种子、预算和方法。"
+        reproduce = "在实验台选择快速针孔仿真，使用相同的预算和方法。"
     else:
-        reproduce = "在实验台选择回放采图方式，选择本次使用的图库，并输入相同的种子、预算和方法。"
+        reproduce = "在实验台选择回放，打开对应数据组的图库，使用相同的预算和方法。"
     if paired and set(methods) == set(GRID_METHODS):
         scheme = "两种方法使用同一个 48 点网格和 CVG25 的 Nelder–Mead + SVD 求解器。"
         if budget == 48:
             scheme += "两组均走完同一批 48 个位置，报告已核对最终观测点及标定参数。"
     elif paired and any(m in GRID_METHODS for m in methods):
-        scheme = "CVG25 使用固定朝向的网格和 RGB-D 点配准，另一方法使用多朝向视点和 Park–Martin 求解器。两者共享本轮留出测试视点。"
+        scheme = "CVG25 使用固定朝向的网格和 RGB-D 点配准，另一方法使用多朝向视点和 Park–Martin 求解器。每组数据的留出测试视点由两种方法共享。"
     elif paired:
         scheme = "两种方法使用共同的多朝向候选视点、留出测试集和 Park–Martin 求解器。"
     else:
         scheme = ""
-    seeds = ", ".join(map(str, result["seeds"]))
+    source_text = f"{rounds} 组数据 · {source}" if rounds > 1 else source
+    curve_caption = "横轴为算法已经选择的视点数，缺少估计的步骤留空。"
+    final_text = "下表列出各方法最后一次拍摄后的误差。"
+    threshold_text = "下表列出首次达标和持续达标的拍数。"
+    if rounds > 1:
+        curve_caption += "曲线为该步有估计的组别均值，阴影为第 25 至 75 百分位。"
+        final_text = "下表列出最终误差的组间均值和可评估组数。"
+        threshold_text = "下表列出达标组的拍数中位数，括号中为达标组数与总组数。"
 
     css = """
 *{box-sizing:border-box} body{margin:0;background:#f1f4f3;color:#142d30;font:16px/1.6 "Source Sans 3","Microsoft YaHei",sans-serif}
@@ -389,16 +413,16 @@ thead{background:#eef5f3} tr>:first-child{text-align:left} code{overflow-wrap:an
     page = f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title>
 <style>{css}</style></head><body><main><header><h1>{title}</h1>
-<p>{labels}</p><em>{rounds} 轮 · {source} · 天机左腕相机</em></header>
+<p>{labels}</p><em>{source_text} · 天机左腕相机</em></header>
 <h2>精度曲线</h2>
 <figure><a href="{picture}"><img src="{picture}" alt="平移、旋转和独立测试图误差随累计拍摄次数的变化"></a>
-<figcaption>各方法按拍摄次数对齐，曲线为该步有估计的轮次均值。多轮实验的阴影为第 25 至 75 百分位。缺少估计的步骤留空。</figcaption></figure>
-<h2>完成 {budget} 次拍摄后的精度</h2><p>有效采图按检测结果统计，失败也占一次预算。下表列出各方法最终误差均值及有估计的轮数。{scheme}</p>{summary_table}
+<figcaption>{curve_caption}</figcaption></figure>
+<h2>完成 {budget} 次拍摄后的精度</h2><p>有效采图按检测结果统计，失败也占一次预算。{final_text}{scheme}</p>{summary_table}
 <h2>达到精度门槛的拍数</h2>
-<p>平移误差 ≤ 0.5 mm 且旋转误差 ≤ 0.05° 时记为达标。下表给出达标轮次的拍数中位数，括号中为达标轮数与总轮数。</p>{accuracy_table}
-<h2>相同拍数下的误差</h2><p>每一步仅统计所选方法的三项误差均可计算的轮次。</p>{checkpoint_table}
+<p>平移误差 ≤ 0.5 mm 且旋转误差 ≤ 0.05° 时记为达标。{threshold_text}</p>{accuracy_table}
+<h2>相同拍数下的误差</h2><p>三项误差在所选方法中均可计算时纳入比较。</p>{checkpoint_table}
 {gain}
-<h2>复现与逐次记录</h2><p>每个方法每轮的预算为 {budget} 次，种子为 <code>{seeds}</code>。{reproduce}</p>
+<h2>复现与逐次记录</h2><p>每个方法的采图预算为 {budget} 次。{reproduce}点击“逐拍选点”查看该方法实际使用的视点顺序。</p>
 <p>{raw_links}</p>{run_table}</main></body></html>"""
     dest = trial / REPORT
     dest.write_text(page, encoding="utf-8")

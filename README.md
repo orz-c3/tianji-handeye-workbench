@@ -1,6 +1,8 @@
 # 天机 M6 主动手眼标定实验台
 
-双击桌面的 **天机手眼标定实验台**，或双击本目录的 **启动手眼标定.cmd**。在 **主方法** 中选择一个方法，然后选择 **副方法** 或 **无（仅运行主方法）**。副方法列表排除主方法。默认主方法是固定网格 CVG25，副方法是 NBV + CVG25。**视点预算** 可填写 1–48，含义是每轮每种方法尝试拍摄的次数，默认 48，失败也计数。6 个独立测试视点另计。默认使用 Isaac 实时采图，运行 10 轮，种子为 `7, 19, 42, 71, 101, 137, 256, 401, 731, 2023`。仅填写一个种子可运行一轮。预算小到无法标定时，报告仍保存已采记录，误差字段留空。
+双击桌面的 **天机手眼标定实验台**，或双击本目录的 **启动手眼标定.cmd**。默认主方法是固定网格 CVG25，副方法是 NBV + CVG25，采图方式是 Isaac 实时采图。点一次 **运行实验**，两种方法就在同一组观测上各完成一次实验。只跑一种方法时，副方法选 **无（仅运行主方法）**。
+
+**视点预算** 可填 1–48，默认 48，表示每种方法可尝试的拍摄次数。检测失败也占一拍，6 个独立测试视点另计。预算小到无法标定时，报告仍保存已采记录，误差字段留空。
 
 ## 算法动态对比图
 
@@ -57,10 +59,10 @@ python -m pip install -r requirements.txt
 python -m handeye.gui
 ```
 
-要用原图复现正式的 **每组 48 拍 × 10 轮**对比，从 [v0.1.0 实验数据](https://github.com/orz-c3/tianji-handeye-workbench/releases/tag/v0.1.0) 下载 `benchmarks-01.zip` 和 `benchmarks-02.zip`，解压到仓库根目录，再运行以下命令。比较两种方法的早期表现，可以直接读取该次运行的逐拍曲线。
+历史 **每组 48 拍 × 10 轮** 实验保存了十套图库。要用其中一套原图复算，从 v0.1.0 实验数据下载 `benchmarks-01.zip` 和 `benchmarks-02.zip`，解压到仓库根目录，运行下面的命令。把最后一级目录换成另一套图库即可复算那次采集。[v0.1.0 实验数据](https://github.com/orz-c3/tianji-handeye-workbench/releases/tag/v0.1.0)
 
 ```powershell
-python -m handeye.paired_experiment --backend replay --methods cvg25_grid cvg25_nbv --budget 48 --captures benchmarks/tianji/cvg25_nbv48_trial/captures
+python -m handeye.paired_experiment --backend replay --methods cvg25_grid cvg25_nbv --budget 48 --captures benchmarks/tianji/cvg25_nbv48_trial/captures/seed_7
 ```
 
 要生成新观测，在界面选择 **Isaac 实时采图** 或 **快速针孔仿真**。实时采图使用 Isaac Sim 6.2，Windows 默认位置为 `D:\Isaac\Sim`，可通过 `ISAAC_SIM_PATH` 指定其他安装位置。针孔模式使用本地 Python 生成模拟观测，两种模式都可以直接从源码启动。
@@ -72,9 +74,10 @@ python -m handeye.paired_experiment --backend replay --methods cvg25_grid cvg25_
 
 ## 复现配对实验
 
-- 保持默认采图方式并运行，就会**重新采图**。相同种子用于重建本轮视点和采图安排，新渲染的 RTX 图像和误差数值可能有细微变化。
-- 要**用原图重算**，采图方式选择 **回放已保存图库**。程序按所选方法匹配图库。两种 CVG25 使用原始十轮配对数据；包含 Park–Martin 的配置使用有可变手腕朝向和共同测试帧的图库。也可选择以前实时实验的结果目录或其中的 `captures` 目录，并填入相应种子。按实际选点保存的图库可复算原配置。
-- 运行后默认进入 **采图记录与逐步精度**。上栏是主方法，下栏是副方法，按拍摄先后列出成功和失败记录。点任一拍可定位相机图像和该步误差。每栏的 **播放 / 暂停** 单独控制。点 **一起播放** 可按相同拍次比较，点旁边的 **一起暂停** 可将两栏停在各自当前的拍次，两栏分别播放时也适用。播放键右侧的 **切换指标** 可依次查看本栏的平移误差（mm）、旋转误差（°）和留出重投影 RMSE（px）。顶部的 **统一切换指标** 可以同时切换两栏。**精度曲线总览** 显示所有轮次的汇总图。
+- **重新采图。** 在默认的 48 拍双 CVG25 实验中，Isaac 按格点编号 `1000…1047` 各拍一次，供两种方法共用。每种方法按自己的决策逐张读取观测。固定组按编号取图，NBV 组先走相同的起始点，得到初始解后按信息增益选下一点。再次运行会重新渲染，RGB-D 观测可能有差异。
+- **用原图重算。** 采图方式选 **回放已保存图库**，使用自动匹配的图库，或指定保存有 `manifest.json` 的单组图库目录。两种 CVG25 使用同一套网格图，包含 Park–Martin 的配置需要带可变手腕朝向和共同测试帧的图库。按实际选点保存的图库可复算原配置。在相同代码、运行环境和预算下回放同一套原图，两种 CVG25 各自的选点顺序和标定结果可以复现。
+- **查每一拍实际输入了什么。** 打开该方法的 `decisions.jsonl`，逐行读取所选视点。历史 48 拍主实验曾打乱准备图库时的拍摄顺序，图库的 `manifest.json` 用 `capture_order` 记录了当时的拍摄顺序。算法在回放时始终按自己选中的编号取图。
+- 运行后默认进入 **采图记录与逐步精度**。上栏是主方法，下栏是副方法，按各方法实际选点的先后列出成功和失败记录。点任一拍可定位相机图像和该步误差。每栏的 **播放 / 暂停** 单独控制。点 **一起播放** 可按相同拍次比较，点旁边的 **一起暂停** 可将两栏停在各自当前的拍次，两栏分别播放时也适用。播放键右侧的 **切换指标** 可依次查看本栏的平移误差（mm）、旋转误差（°）和留出重投影 RMSE（px）。顶部的 **统一切换指标** 可以同时切换两栏。**精度曲线总览** 显示整次运行的结果图。
 - **打开实验报告** 提供单方法或双方法的 HTML 报告。每次运行保存在 `results/tianji/paired/` 下独立的时间目录，包含 `实验报告.html`、按预算命名的精度图（如 `12点精度曲线.png`）、运行参数、每种方法的原图及逐拍数据。有相应增益记录时还会生成增益检验结果。
 
 实验台与 Isaac 场景均使用 **DAX 机身 + 天机 M6 V4 双臂**的整机外观。底盘、三组全向轮、腰、躯干和头部包含 88 个来自 DAX 机身的外观部件。双臂的关节原点、转轴、限位、TCP 和固定相机来自实机描述 `Tianji/tianji.urdf`。实验腕相机固定在左侧 `TCP_Link_L`。[整机外观 URDF](Tianji/tianji_full_appearance.urdf)
@@ -99,7 +102,7 @@ python -m handeye.paired_experiment --backend replay --methods cvg25_grid cvg25_
 | `state.T_gripper_camera`、`state.T_base_board` | 基于已采帧的手眼和标定板位姿估计 |
 | `state.remaining_budget`、`rng` | 剩余采图次数和可复现的随机数发生器 |
 
-采用 Park–Martin 的方法按固定种子先留出 6 个测试视点，再从采集池获取至少 5 个有效初始观测。随后每次执行「策略选点 → 获取该视点图像与TCP 位姿 → ChArUco 检测和 PnP → 更新外参」。一次检测失败也消耗一帧预算，并从候选池中移除该视点。回放模式只在选中某个视点后读取那一帧。
+采用 Park–Martin 的方法预留 6 个测试视点，从采集池获取至少 5 个有效初始观测。随后每次执行「策略选点 → 获取该视点图像与 TCP 位姿 → ChArUco 检测和 PnP → 更新外参」。选择随机选点策略时，程序用内部的随机数发生器从剩余候选中抽取下一点。一次检测失败也消耗一帧预算，并从候选池中移除该视点。回放模式只在选中某个视点后读取那一帧。
 
 ### 视点和坐标
 
@@ -129,19 +132,18 @@ CVG25 的外参求解沿用上游的眼在手 RGB-D 配准流程。Nelder–Mead
 
 ### 三种数据来源
 
-- **Isaac 回放** 随方法自动选用相应的整机图库。两种 CVG25 方法共用网格图库，候选池与常规测试视点独立。选中一个位置后才读取其 RGB-D。固定图库内，改变种子会改变选用的测试视点，重复使用同一图库时每个格点的训练图像相同。要做多轮独立采图，可为每轮新采一套网格数据，在同一轮内供两种策略配对使用。原有纯 RGB 数据集仍可显式指定给 Park–Martin。
+- **Isaac 回放** 随方法自动选用相应的整机图库。两种 CVG25 方法共用网格图库，候选池与测试视点独立。配对图库清单记录了本次采集的测试视点。选中一个训练位置后才读取其 RGB-D。原有纯 RGB 数据集仍可显式指定给 Park–Martin。
 - **Isaac 实时采图** 渲染本轮新图。小预算、单方法和跨候选集合对比按方法实际选中的点拍摄，同一轮重复选中同一位置可共享第一次拍到的观测。两种 CVG25 方法均取满 48 点时，沿用完整网格配对采集流程。CVG25 读取同步 RGB 和以米为单位的轴向深度。
 - **快速针孔仿真** 通过 URDF 正运动学和已知几何生成带像素噪声、亮度变化和模糊的板面图像。CVG25 模式下的深度来自像素射线与有限板面的交点。这个渲染器只绘制板面。
 
-命令行在本目录运行。默认的 `auto` 随方法选择 `datasets/tianji_full_body_rgbd` 或 `datasets/tianji_cvg25_grid_rgbd`，缺少清单时使用针孔仿真。桌面实验台默认实时重新拍摄。结果页显示实际来源。
+命令行在本目录运行。配对入口的默认采图方式与桌面一致。底层单方法入口 `handeye.experiment` 的 `auto` 会按方法选择 `datasets/tianji_full_body_rgbd` 或 `datasets/tianji_cvg25_grid_rgbd`，缺少清单时使用针孔仿真。
 
 ```powershell
 python -m handeye.paired_experiment --backend isaac-live
 python -m handeye.paired_experiment --backend replay
-python -m handeye.paired_experiment --methods cvg25_grid cvg25_nbv --budget 12 --seeds 7 --backend replay
-python -m handeye.paired_experiment --methods random --budget 8 --seeds 7 --backend pinhole
-python -m handeye.experiment --backend replay --method information --seed 2023 --budget 12
-python -m handeye.benchmark --backend replay --methods cvg25_grid cvg25_nbv --seeds 7 --budget 48
+python -m handeye.paired_experiment --methods cvg25_grid cvg25_nbv --budget 12 --backend replay
+python -m handeye.paired_experiment --methods random --budget 8 --backend pinhole
+python -m handeye.experiment --backend replay --method information --budget 12
 D:\Isaac\Sim\python.bat -m handeye.experiment --backend isaac-live --method cvg25_grid --budget 48
 D:\Isaac\Sim\python.bat -m handeye.experiment --backend isaac-live --method cvg25_nbv --budget 48
 ```

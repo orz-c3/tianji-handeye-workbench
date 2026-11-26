@@ -271,14 +271,15 @@ class PlaybackView(ttk.Frame):
         self.rowconfigure(1, weight=1)
         toolbar = ttk.Frame(self)
         toolbar.grid(row=0, column=0, sticky="ew", pady=(1, 4))
-        self.seed = tk.StringVar(self)
-        ttk.Label(toolbar, text="轮次 / 种子").pack(side="left")
-        self.round_box = ttk.Combobox(toolbar, state="disabled", textvariable=self.seed, width=17)
+        self.history_groups = ttk.Frame(toolbar)
+        ttk.Label(self.history_groups, text="历史数据组").pack(side="left")
+        self.round_box = ttk.Combobox(self.history_groups, state="readonly", width=8)
         self.round_box.pack(side="left", padx=(4, 12))
         self.round_box.bind("<<ComboboxSelected>>", self._round_changed)
         self.metric = tk.StringVar(self, value=next(iter(METRICS)))
         self.panel_metrics = [tk.StringVar(self, value=self.metric.get()) for _ in range(2)]
-        ttk.Label(toolbar, text="统一切换指标").pack(side="left")
+        self.metric_label = ttk.Label(toolbar, text="统一切换指标")
+        self.metric_label.pack(side="left")
         metric_box = ttk.Combobox(toolbar, state="readonly", textvariable=self.metric, width=19, values=list(METRICS))
         metric_box.pack(side="left", padx=(4, 12))
         metric_box.bind("<<ComboboxSelected>>", self._set_all_metrics)
@@ -296,11 +297,13 @@ class PlaybackView(ttk.Frame):
             raise ValueError(f"没有已完成的采图记录：{trial}")
         methods = list(methods) if methods is not None else list(next(iter(index.values())))
         if len(methods) not in (1, 2) or any(m not in folders for folders in index.values() for m in methods):
-            raise ValueError("所选方法在实验轮次中缺少采图记录。")
+            raise ValueError("所选方法的采图记录不完整。")
         self.clear()
         self.index, self.methods = index, methods
-        self.round_box.configure(values=[f"第 {i} 轮 · {seed}" for i, seed in enumerate(index, 1)], state="readonly")
+        self.round_box.configure(values=[f"第 {i} 组" for i in range(1, len(index) + 1)])
         self.round_box.current(0)
+        if len(index) > 1:
+            self.history_groups.pack(side="left", before=self.metric_label)
         self._round_changed()
 
     def _round_changed(self, _event=None):
@@ -346,8 +349,9 @@ class PlaybackView(ttk.Frame):
         self._remove_panels()
         self.index.clear()
         self.methods.clear()
-        self.round_box.configure(values=(), state="disabled")
-        self.seed.set("")
+        self.history_groups.pack_forget()
+        self.round_box.set("")
+        self.round_box.configure(values=())
         self.empty.grid()
 
     def stop(self):

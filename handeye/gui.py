@@ -12,7 +12,6 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from .capture_cvg25_pairs import SEEDS
 from .experiment import DEFAULT_RESULTS, ROOT
 from .kinematics import MODEL_ID, URDF_SHA256
 from .orbit import OrbitPanel
@@ -63,7 +62,6 @@ class ExperimentWindow:
         self.secondary = tk.StringVar(value=METHODS["cvg25_nbv"])
         self.backend = tk.StringVar(value=BACKENDS["isaac-live"])
         self.budget = tk.StringVar(value="48")
-        self.seed = tk.StringVar(value=" ".join(map(str, SEEDS)))
         self.bank_name = tk.StringVar(value=DEFAULT_BANK_LABEL)
         self.status = tk.StringVar(value="选择实验方法，点击「运行实验」开始采图。")
 
@@ -90,14 +88,8 @@ class ExperimentWindow:
                                             state="readonly", width=25)
         self.backend_control.grid(row=1, column=1, sticky="ew", padx=(0, 18), pady=(7, 0))
         ttk.Label(controls, text="视点预算").grid(row=1, column=2, sticky="w", padx=(0, 8), pady=(7, 0))
-        run_parameters = ttk.Frame(controls)
-        run_parameters.grid(row=1, column=3, columnspan=2, sticky="ew", pady=(7, 0))
-        run_parameters.columnconfigure(2, weight=1)
-        self.budget_control = ttk.Spinbox(run_parameters, textvariable=self.budget, from_=1, to=48, width=4)
-        self.budget_control.grid(row=0, column=0, sticky="w")
-        ttk.Label(run_parameters, text="每轮种子").grid(row=0, column=1, padx=(12, 6))
-        self.seed_control = ttk.Entry(run_parameters, textvariable=self.seed, width=36)
-        self.seed_control.grid(row=0, column=2, sticky="ew")
+        self.budget_control = ttk.Spinbox(controls, textvariable=self.budget, from_=1, to=48, width=4)
+        self.budget_control.grid(row=1, column=3, sticky="w", pady=(7, 0))
 
         self.bank_frame = ttk.Frame(controls)
         self.bank_frame.grid(row=2, column=0, columnspan=5, sticky="ew", pady=(7, 0))
@@ -150,7 +142,6 @@ class ExperimentWindow:
         self.secondary.trace_add("write", self.settings_changed)
         self.backend.trace_add("write", self.backend_changed)
         self.budget.trace_add("write", self.settings_changed)
-        self.seed.trace_add("write", self.settings_changed)
         self.method_changed()
         window.protocol("WM_DELETE_WINDOW", self.close)
         self.load_latest_matching()
@@ -169,13 +160,7 @@ class ExperimentWindow:
                 raise ValueError
         except ValueError:
             raise ValueError("视点预算须为 1 到 48 的整数。") from None
-        try:
-            seeds = [int(s) for s in self.seed.get().replace("，", " ").replace(",", " ").split()]
-            if not seeds or min(seeds) < 0 or len(seeds) != len(set(seeds)):
-                raise ValueError
-        except ValueError:
-            raise ValueError("每轮填写一个不同的非负整数种子，用空格或逗号隔开。") from None
-        return self.selected_methods(), self.selected_backend(), budget, seeds
+        return self.selected_methods(), self.selected_backend(), budget
 
     def method_changed(self, *_):
         choices = [NO_SECONDARY] + [label for label in METHODS.values() if label != self.method.get()]
@@ -212,12 +197,12 @@ class ExperimentWindow:
             self.set_bank(path)
 
     def load_latest_matching(self):
-        methods, backend, budget, seeds = self.parameters()
+        methods, backend, budget = self.parameters()
         for path in sorted((DEFAULT_RESULTS / "paired").glob("*/run_config.json"), reverse=True):
             try:
                 cfg = read_json(path)
                 if (cfg.get("status") == "completed" and cfg.get("methods") == methods and
-                        cfg.get("seeds") == seeds and cfg.get("budget") == budget and cfg.get("backend") == backend):
+                        len(cfg.get("seeds", [])) == 1 and cfg.get("budget") == budget and cfg.get("backend") == backend):
                     self.load_result(path.parent, previous=True)
                     return
             except (OSError, ValueError, KeyError):
@@ -241,14 +226,12 @@ class ExperimentWindow:
             if config.get("status") not in (None, "completed"):
                 raise ValueError("这次实验尚未完成。")
             methods = stats["methods"]
-            seeds = stats["seeds"]
             # The original 48-view report stored its budget only in run_config.json.
             budget = config.get("budget", stats.get("budget", 48))
             backend = BACKENDS.get(config.get("backend"), "")
         elif (directory / "summary.json").is_file():
             config = read_json(directory / "summary.json")
             methods = [config.get("method") or config["policy"]]
-            seeds = [config["seed"]]
             budget = config["budget"]
             backend = config.get("backend", "")
             if not config.get("method") and config.get("solver") == "cvg25":
@@ -272,7 +255,9 @@ class ExperimentWindow:
         self.chart_image = None
         display = "历史实验" if previous else "本次实验已完成"
         method_labels = " / ".join(labels.get(m, m) for m in methods)
-        self.status.set(f"{display} · {method_labels} · {len(seeds)} 轮 · 每种方法每轮 {budget} 次 · {backend}")
+        groups = len(self.playback.index)
+        budget_label = f"{groups} 组 · 每组每种方法 {budget} 次" if groups > 1 else f"每种方法 {budget} 次"
+        self.status.set(f"{display} · {method_labels} · {budget_label} · {backend}")
 
     def clear_result(self):
         self.playback.clear()
@@ -328,7 +313,7 @@ class ExperimentWindow:
     def lock_controls(self, running):
         for widget in (self.method_control, self.secondary_control, self.backend_control):
             widget.configure(state="disabled" if running else "readonly")
-        for widget in (self.run_button, self.seed_control, self.budget_control, self.bank_button,
+        for widget in (self.run_button, self.budget_control, self.bank_button,
                        self.bank_reset, self.history_button):
             widget.configure(state="disabled" if running else "normal")
 
@@ -336,12 +321,12 @@ class ExperimentWindow:
         if self.process is not None:
             return
         try:
-            methods, backend, budget, seeds = self.parameters()
+            methods, backend, budget = self.parameters()
         except ValueError as exc:
             messagebox.showerror("检查实验参数", str(exc))
             return
         command = [sys.executable, "-m", "handeye.paired_experiment", "--methods", *methods,
-                   "--budget", str(budget), "--backend", backend, "--seeds", *map(str, seeds)]
+                   "--budget", str(budget), "--backend", backend]
         if backend == "replay" and self.capture_bank:
             command.extend(["--captures", str(self.capture_bank)])
         try:
@@ -356,7 +341,7 @@ class ExperimentWindow:
         self.clear_result()
         self.completed = None
         self.output.clear()
-        self.status.set(f"正在准备 {len(seeds)} 轮实验 · 每种方法每轮 {budget} 次 · {self.backend.get()}")
+        self.status.set(f"正在准备实验 · 每种方法 {budget} 次 · {self.backend.get()}")
         threading.Thread(target=self.read_output, args=(self.process,), daemon=True).start()
         self.window.after(100, self.poll)
 

@@ -37,7 +37,25 @@ LABELS = {"cvg25_grid": "CVG25 固定网格", "cvg25_nbv": "NBV + CVG25", "infor
           "diversity": "位姿多样性", "random": "随机选点", "custom": "我的选点策略"}
 
 
+def saved_dataset_id(root):
+    """Select one saved observation set; a historical trial keeps its recorded order."""
+    if (root / "manifest.json").is_file():
+        return json.loads((root / "manifest.json").read_text(encoding="utf-8-sig"))["seed"]
+    bank = root / "captures" if (root / "captures").is_dir() else root
+    saved = {int(p.parent.name[5:]) for p in bank.glob("seed_*/manifest.json") if p.parent.name[5:].isdecimal()}
+    if not saved:
+        raise FileNotFoundError(f"找不到已保存的观测，请选择含有 manifest.json 的图库：{root}")
+    config_path = bank.parent / "run_config.json"
+    if config_path.is_file():
+        for key in json.loads(config_path.read_text(encoding="utf-8-sig")).get("seeds", []):
+            if key in saved:
+                return key
+    return min(saved)
+
+
 def capture_fresh(isaac, seeds, capture_root, trial, methods, budget, selected_only):
+    prefix = {str(seed): (f"第 {index}/{len(seeds)} 组 · " if len(seeds) > 1 else "")
+              for index, seed in enumerate(seeds, start=1)}
     if selected_only:
         command = [str(isaac / "python.bat"), "-m", "handeye.capture_selected", "--trial", str(trial),
                    "--methods", *methods, "--budget", str(budget), "--seeds", *map(str, seeds)]
@@ -53,15 +71,15 @@ def capture_fresh(isaac, seeds, capture_root, trial, methods, budget, selected_o
                 log.write(line)
                 if line.startswith("CAPTURE "):
                     _, seed, frames = line.strip().split()
-                    progress(f"Isaac 新采图 · 种子 {seed} · {frames} 帧")
+                    progress(f"{prefix[seed]}Isaac 新采图 · {frames} 帧")
                 elif line.startswith("ROUND READY "):
-                    progress(f"种子 {line.split()[2]} 的候选图库和 6 个独立测试视点已保存")
+                    progress(f"{prefix[line.split()[2]]}候选图库和 6 个独立测试视点已保存")
                 elif line.startswith("LIVE_METHOD "):
                     _, seed, method = line.split()
-                    progress(f"种子 {seed} · {LABELS[method]} · 实时运行 · 每法预算 {budget}")
+                    progress(f"{prefix[seed]}{LABELS[method]} · 实时采图 · 每种方法预算 {budget}")
                 elif line.startswith("LIVE_FRAME "):
                     _, seed, view = line.split()
-                    progress(f"种子 {seed} · 已拍摄视点 {view}")
+                    progress(f"{prefix[seed]}已拍摄视点 {view}")
             code = child.wait()
         if code:
             raise RuntimeError(f"Isaac 采集退出码为 {code}，详细记录见 {log.name}")
@@ -72,10 +90,10 @@ def round_dataset(root, seed, methods, budget):
     directory = next((p for p in (root, root/f"seed_{seed}", root/"captures"/f"seed_{seed}")
                       if (p/"manifest.json").is_file()), None)
     if directory is None:
-        raise FileNotFoundError(f"找不到种子 {seed} 的观测，请选择含有该轮的 captures 目录或重新采图。")
+        raise FileNotFoundError(f"找不到该组观测，请选择已保存的图库或重新采图：{root}")
     data = json.loads((directory/"manifest.json").read_text(encoding="utf-8-sig"))
     if data.get("seed") != seed:
-        raise ValueError(f"所选图库种子为 {data.get('seed')}，当前需要种子 {seed}")
+        raise ValueError("所选图库的观测标识与请求的数据集不匹配。")
     ids = [v["id"] for v in data["views"]]
     held = set(data.get("holdout_ids", ()))
     if len(ids) != len(set(ids)) or len(held) != 6 or {i for i in ids if i < 1000} != held:
@@ -89,9 +107,6 @@ def round_dataset(root, seed, methods, budget):
 
 
 def experiment(args):
-    seeds = tuple(args.seeds)
-    if not seeds or len(set(seeds)) != len(seeds) or min(seeds) < 0:
-        raise ValueError("随机种子须为互不重复的非负整数")
     methods = list(args.methods)
     if len(methods) not in (1, 2) or len(set(methods)) != len(methods) or not set(methods) <= set(METHODS):
         raise ValueError("请选择一个主方法，或两个不同的方法")
@@ -104,14 +119,20 @@ def experiment(args):
         raise FileNotFoundError(f"找不到 Isaac Sim 的 python.bat，请检查 ISAAC_SIM_PATH：{isaac}")
     if args.captures and args.backend != "replay":
         raise ValueError("指定已有采图目录时请选择回放模式")
+    replay_root = None
+    if args.backend == "replay":
+        replay_root = (args.captures or (COMPARISON_DESTINATION if include_arm else DESTINATION)).resolve()
+    if getattr(args, "seeds", None) is None:
+        seeds = (saved_dataset_id(replay_root) if replay_root is not None else SEEDS[0],)
+    else:
+        seeds = tuple(args.seeds)
+        if not seeds or len(set(seeds)) != len(seeds) or min(seeds) < 0:
+            raise ValueError("历史轮次标识须为互不重复的非负整数")
     key = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     trial = args.output.resolve() / key
     trial.mkdir(parents=True, exist_ok=False)
     print(f"PAIR_DIR {trial}", flush=True)
-    if args.backend == "replay":
-        capture_root = (args.captures or (COMPARISON_DESTINATION if include_arm else DESTINATION)).resolve()
-    else:
-        capture_root = trial / "captures" if args.backend == "isaac-live" else None
+    capture_root = trial / "captures" if args.backend == "isaac-live" else replay_root
     config_path = trial / "run_config.json"
     config = dict(schema_version=2, status="running", started_at=timestamp(), backend=args.backend,
                   capture_root=str(capture_root) if capture_root else None, seeds=seeds, methods=methods,
@@ -137,7 +158,7 @@ def experiment(args):
                 config["isaac_version"] = version_file.read_text(encoding="utf-8-sig").strip()
         save_config(config_path, config)
         if args.backend == "isaac-live":
-            progress(f"正在启动 Isaac，重新采集 {len(seeds)} 轮配对数据")
+            progress("正在启动 Isaac，重新采集实验数据")
             capture_fresh(isaac, seeds, capture_root, trial, methods, budget, selected_live)
         datasets = {}
         if capture_root is not None:
@@ -150,12 +171,13 @@ def experiment(args):
         with (trial/"runs.log").open("w", encoding="utf-8") as log:
             for index, seed in enumerate(seeds, start=1):
                 for method in config["methods"]:
-                    progress(f"第 {index}/{len(seeds)} 轮 · 种子 {seed} · {LABELS[method]} · 预算 {budget}")
+                    group = f"第 {index}/{len(seeds)} 组 · " if len(seeds) > 1 else ""
+                    progress(f"{group}{LABELS[method]} · 预算 {budget}")
                     output = trial/"runs"/f"seed_{seed}"
                     if selected_live:
                         summaries = list(output.glob(f"*_{method}/summary.json"))
                         if len(summaries) != 1:
-                            raise RuntimeError(f"种子 {seed} 的 {label} 实时结果缺失或重复")
+                            raise RuntimeError(f"第 {index} 轮的 {LABELS[method]} 实时结果缺失或重复")
                         directory = summaries[0].parent
                     else:
                         options = argparse.Namespace(method=method, backend="replay" if capture_root else "pinhole",
@@ -187,7 +209,7 @@ def main():
     parser.add_argument("--backend", choices=("isaac-live","replay","pinhole"), default="isaac-live")
     parser.add_argument("--methods", choices=METHODS, nargs="+", default=GRID_METHODS)
     parser.add_argument("--budget", type=int, default=48)
-    parser.add_argument("--seeds", nargs="+", type=int, default=SEEDS)
+    parser.add_argument("--seeds", nargs="+", type=int, help=argparse.SUPPRESS)  # Legacy batch commands.
     parser.add_argument("--captures", type=Path, help="Saved bank containing seed_N subdirectories (replay)")
     parser.add_argument("--output", type=Path, default=DEFAULT_RESULTS / "paired")
     experiment(parser.parse_args())

@@ -25,15 +25,13 @@ def capture_round(camera, grid, robot, seed, directory, *, include_arm=False):
     manifest_path = directory / "manifest.json"
     if manifest_path.exists():
         raise FileExistsError(f"Completed dataset already exists: {directory}")
-    rng = np.random.default_rng(seed)
-    test_ids = rng.permutation(40)[:6].tolist()
+    test_ids = np.random.default_rng(seed).permutation(40)[:6].tolist()
     test_poses = robot.candidates(count=40, seed=seed)
-    grid_schedule = [grid[index] for index in rng.permutation(len(grid))]
-    schedule = [(view.id, view.q, "grid") for view in grid_schedule]
-    schedule.extend((test_id, test_poses[test_id], "holdout") for test_id in test_ids)
+    schedule = [(view.id, view.q, "grid") for view in sorted(grid, key=lambda view: view.id)]
     if include_arm:
         arm_poses = robot.candidates(count=48, seed=np.random.SeedSequence([seed, 8317]))
-        schedule.extend((2000 + int(i), arm_poses[i], "arm") for i in rng.permutation(len(arm_poses)))
+        schedule.extend((2000 + i, q, "arm") for i, q in enumerate(arm_poses))
+    schedule.extend((test_id, test_poses[test_id], "holdout") for test_id in test_ids)
     start = datetime.now(timezone.utc).isoformat()
     views = []
     for index, (view_id, q, role) in enumerate(schedule, start=1):
@@ -46,10 +44,8 @@ def capture_round(camera, grid, robot, seed, directory, *, include_arm=False):
             raise OSError(f"Failed to encode RGB frame for view {view_id}")
         encoded.tofile(image_path)
         np.save(depth_path, camera.last_depth, allow_pickle=False)
-        entry = dict(id=view_id, image=image_path.name, depth=depth_path.name, q=q.tolist(),
+        entry = dict(id=view_id, role=role, image=image_path.name, depth=depth_path.name, q=q.tolist(),
                      T_base_gripper=gripper.tolist())
-        if include_arm:
-            entry["role"] = role
         views.append(entry)
         if index % 12 == 0:
             print(f"CAPTURE {seed} {index}/{len(schedule)}", flush=True)
@@ -65,6 +61,7 @@ def capture_round(camera, grid, robot, seed, directory, *, include_arm=False):
                     camera=str(camera.camera.GetPath()), depth_type="distance_to_image_plane",
                     depth_unit="m", reference_point_base=reference[:3].tolist(),
                     seed=seed, started_utc=start, finished_utc=datetime.now(timezone.utc).isoformat(),
+                    capture_protocol="training_id_order_then_holdout",
                     capture_order=[v["id"] for v in views], holdout_ids=test_ids,
                     views=sorted(views, key=lambda v: v["id"]))
     pending = directory / "manifest.pending"
@@ -76,7 +73,7 @@ def capture_round(camera, grid, robot, seed, directory, *, include_arm=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--seeds", type=int, nargs="+", default=SEEDS)
+    parser.add_argument("--seeds", type=int, nargs="+", default=SEEDS[:1], help=argparse.SUPPRESS)
     parser.add_argument("--include-arm", action="store_true",
                         help="Add 48 variable-orientation candidates per seed for Park–Martin methods")
     args = parser.parse_args()
