@@ -59,10 +59,10 @@ python -m pip install -r requirements.txt
 python -m handeye.gui
 ```
 
-历史 **每组 48 拍 × 10 轮** 实验保存了十套图库。要用其中一套原图复算，从 v0.1.0 实验数据下载 `benchmarks-01.zip` 和 `benchmarks-02.zip`，解压到仓库根目录，运行下面的命令。把最后一级目录换成另一套图库即可复算那次采集。[v0.1.0 实验数据](https://github.com/orz-c3/tianji-handeye-workbench/releases/tag/v0.1.0)
+要回放一套已保存的 48 点图库，在实验台选择 **回放已保存图库**。命令行也可以自动选择一套图库。首次在新机器上使用默认图库时，从 v0.1.0 实验数据下载 `benchmarks-01.zip` 和 `benchmarks-02.zip`，解压到仓库根目录。[v0.1.0 实验数据](https://github.com/orz-c3/tianji-handeye-workbench/releases/tag/v0.1.0)
 
 ```powershell
-python -m handeye.paired_experiment --backend replay --methods cvg25_grid cvg25_nbv --budget 48 --captures benchmarks/tianji/cvg25_nbv48_trial/captures/seed_7
+python -m handeye.paired_experiment --backend replay --methods cvg25_grid cvg25_nbv --budget 48
 ```
 
 要生成新观测，在界面选择 **Isaac 实时采图** 或 **快速针孔仿真**。实时采图使用 Isaac Sim 6.2，Windows 默认位置为 `D:\Isaac\Sim`，可通过 `ISAAC_SIM_PATH` 指定其他安装位置。针孔模式使用本地 Python 生成模拟观测，两种模式都可以直接从源码启动。
