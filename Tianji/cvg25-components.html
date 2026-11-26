@@ -5,8 +5,23 @@
 <title>48 点手眼标定 · 两种选点策略</title>
 <style>
   :root {--foreground:#1c2c35;--background:white;--muted-foreground:#475965;--viz-series-1:#176887;--viz-series-2:#ae5128}
-  body {max-width:960px;margin:24px auto;padding:0 16px;color:var(--foreground)}
-  button {cursor:pointer}
+  body {max-width:1024px;margin:18px auto;padding:0 16px;color:var(--foreground);background:var(--background)}
+  h2,h3,p {margin:0}
+  h2 {font-size:25px}
+  h3 {font-size:17px}
+  button {cursor:pointer;font:inherit}
+  button:focus-visible {outline:3px solid #1e72b0;outline-offset:2px}
+  #cvg48map .zone {border:1px solid #c7d3d9;border-radius:8px;padding:10px 14px}
+  #cvg48map .lane {border-top:3px solid var(--viz-series-2)}
+  #cvg48map .lane.active {border-top-color:var(--viz-series-1)}
+  #cvg48map .btn {border:1px solid #a9bcc5;border-radius:5px;padding:4px 7px;color:var(--foreground);background:white}
+  #cvg48map .btn:hover {background:#eaf3f5}
+  #cvg48map .btn[aria-pressed="true"] {color:white;background:#175a70;border-color:#175a70}
+  #cvg48map .baseline .btn[aria-pressed="true"] {background:#8e4221;border-color:#8e4221}
+  #cvg48map .card {background:#f1f6f7;border:1px solid #b7cdd3;border-left:4px solid #277085;border-radius:7px;padding:10px 14px}
+  #cvg48map .viz-row {display:flex;align-items:baseline;gap:10px}
+  #cvg48map .text-small {font-size:14px}
+  #cvg48map .text-muted {color:var(--muted-foreground)}
 </style>
 <div id="cvg48map" lang="zh-CN">
   <h2>48 点手眼标定 · 两种选点策略</h2>
@@ -128,7 +143,9 @@
     label.className='text-small text-muted';
     label.textContent='关联组件';
     next.replaceChildren(label,...links.split(',').map(key=>makeButton(key,true)));
-    panels[area].append(detail);
+    panels[area].setAttribute('aria-describedby','cvg48-inspect');
+    Object.values(panels).filter(panel => panel !== panels[area])
+      .forEach(panel => panel.removeAttribute('aria-describedby'));
     if (follow) {
       const target=buttons.get(id) || next.querySelector('button');
       if(target) target.focus({preventScroll:true});
@@ -148,8 +165,8 @@
       s.querySelector('path').setAttribute('d',d);
     }
   }
-  select(window.openai?.widgetState?.modelContent?.component || selected);
-  if (!detail.parentNode.classList.contains('zone')) select('predict');
+  const saved = window.openai?.widgetState?.modelContent?.component;
+  select(Object.prototype.hasOwnProperty.call(nodes,saved) ? saved : selected);
   window.addEventListener('openai:set_globals',ev=>{
     const state=ev.detail?.globals?.widgetState;
     if (state) select(state.modelContent?.component || 'predict');

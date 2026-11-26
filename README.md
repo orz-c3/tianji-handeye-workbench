@@ -2,6 +2,50 @@
 
 双击桌面的 **天机手眼标定实验台**，或双击本目录的 **启动手眼标定.cmd**。在 **主方法** 中选择一个方法，然后选择 **副方法** 或 **无（仅运行主方法）**。副方法列表排除主方法。默认主方法是固定网格 CVG25，副方法是 NBV + CVG25。**视点预算** 可填写 1–48，含义是每轮每种方法尝试拍摄的次数，默认 48，失败也计数。6 个独立测试视点另计。默认使用 Isaac 实时采图，运行 10 轮，种子为 `7, 19, 42, 71, 101, 137, 256, 401, 731, 2023`。仅填写一个种子可运行一轮。预算小到无法标定时，报告仍保存已采记录，误差字段留空。
 
+## 算法动态对比图
+
+**两种方法第一次分叉，是在得到同一份初始标定结果后，决定“下一张去哪拍”的那一步。** 左边的 CVG25 取预排网格中的下一点。右边的 NBV + CVG25 用当前手眼外参和深度倍率预测剩余位置的信息增益，选得分最高的一点。选定位置后，两组都采集 RGB-D、检测板心、更新外参，然后各自决定下一拍。
+
+![48 拍双方法动态对比：共同初始化，固定组按序取点，NBV 组预测观测并按联合熵降选点，两组汇合到同一个标定求解器](Tianji/cvg25-components.gif)
+
+可以直接在下表点开组件，查看它接收什么、输出什么，以及下一步交给谁。想在图上点击节点并沿关联组件跳转，下载 HTML 后用浏览器打开。[下载完整交互图](https://github.com/orz-c3/tianji-handeye-workbench/raw/refs/heads/main/Tianji/cvg25-components.html)
+
+<details>
+<summary>共同起点 · 第一次选点前，两组已经知道什么？</summary>
+
+两组共用 48 个固定腕部朝向的网格位置、相机内参和已知板心基座坐标。先按相同顺序采集板心像素、轴向深度和同步 TCP 位姿。积累至少三组有效且不共线的三维点对后，CVG25 求出同一份初始手眼外参 X 和深度倍率 s。两组选点策略从这里分开。
+
+</details>
+
+<table>
+<thead><tr><th>CVG25 固定网格</th><th>信息增益 NBV + CVG25</th></tr></thead>
+<tbody><tr>
+<td valign="top">
+<details><summary>取顺序下一点</summary><p>输入是预排的网格编号和已尝试的位置。读出下一个编号，交给采图模块。上一拍检测是否成功都按这个顺序往下走。</p></details>
+</td>
+<td valign="top">
+<details><summary>预测板心观测</summary><p>输入是当前 X、s、候选 TCP 位姿、已知板心和内参。输出各候选的预计板心像素、原始轴向深度和可见性，交给信息矩阵计算。</p></details>
+<details><summary>估计不确定性</summary><p>用已采有效观测、预测观测和噪声权重，计算当前信息矩阵，以及每个候选预计增加的信息。七个维度对应六维手眼外参和一维对数深度倍率。</p></details>
+<details><summary>计算联合熵降</summary><p>比较加入每个候选前后的信息矩阵，得到该位置的预期信息增益。分数交给下一步选点，同时记入日志，供采集结束后检验。</p></details>
+<details><summary>取最高分点</summary><p>从剩余可评分的位置取信息增益最大的编号，交给与固定组相同的采图模块。所有剩余候选都无法评分时，按编号继续尝试。</p></details>
+</td>
+</tr></tbody>
+</table>
+
+<details>
+<summary>重新汇合 · 两组拿到视点编号后做什么？</summary>
+
+采集该视点的 RGB-D 和同步 TCP 位姿，从图像中检测 ChArUco 板心角点 ID 17，读取它的深度，构造相机系和 TCP 系的三维点对。CVG25 用全部有效点对更新外参和深度倍率，固定组继续读预排列，NBV 组用更新后的估计给剩余位置重新评分。检测失败消耗一拍，沿用已有估计。[共同的求解代码](handeye/cvg25.py)
+
+</details>
+
+<details>
+<summary>48 拍结束 · 怎么检查“预期有用”与“实际精度提升”是否一致？</summary>
+
+每轮在相同观测上按拍次对齐，比较平移误差、旋转误差、独立留出图的重投影 RMSE 和首次达标所需拍数。还可以固定同一拍之前的标定状态，把候选的预测增益排名与加入该候选后实际的留出误差降幅排名比较。[正式实验与增益检验](benchmarks/tianji/cvg25_nbv48_trial/实验报告.md)
+
+</details>
+
 ## 从 GitHub 启动
 
 继续设计算法时，可先读[算法研究接力](算法研究接力.md)，其中整理了正式对比的实验记录、代码入口和待验证的问题。
@@ -24,7 +68,7 @@ python -m handeye.paired_experiment --backend replay --methods cvg25_grid cvg25_
 - [桌面界面](handeye/gui.py) 和 [逐拍回放](handeye/playback.py)
 - [CVG25 标定求解](handeye/cvg25.py)、[固定网格规划](handeye/cvg25_views.py) 和 [RGB-D 信息增益选点](handeye/cvg25_nbv.py)
 - [Park–Martin 标定](handeye/vision.py)、[选点基线](handeye/policies.py) 和 [自定义策略入口](my_policy.py)
-- [48 拍对比实验报告](benchmarks/tianji/cvg25_nbv48_trial/实验报告.md) 和 [两种选点策略的交互流程图](Tianji/cvg25-components.html)
+- [48 拍对比实验报告](benchmarks/tianji/cvg25_nbv48_trial/实验报告.md)
 
 ## 复现配对实验
 
