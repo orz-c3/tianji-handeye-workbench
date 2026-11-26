@@ -14,7 +14,6 @@ from PIL import Image, ImageTk
 
 from .experiment import DEFAULT_RESULTS, ROOT
 from .kinematics import MODEL_ID, URDF_SHA256
-from .orbit import OrbitPanel
 from .playback import PlaybackView
 
 
@@ -55,8 +54,6 @@ class ExperimentWindow:
         self.capture_bank = None
         self.chart_image = None
         self.files = {}
-        self.orbit = None
-        self.pose = None
 
         self.method = tk.StringVar(value=METHODS["cvg25_grid"])
         self.secondary = tk.StringVar(value=METHODS["cvg25_nbv"])
@@ -90,6 +87,10 @@ class ExperimentWindow:
         ttk.Label(controls, text="视点预算").grid(row=1, column=2, sticky="w", padx=(0, 8), pady=(7, 0))
         self.budget_control = ttk.Spinbox(controls, textvariable=self.budget, from_=1, to=48, width=4)
         self.budget_control.grid(row=1, column=3, sticky="w", pady=(7, 0))
+        scene = ROOT / "Open_HandEye_Isaac.cmd"
+        if scene.is_file():
+            ttk.Button(controls, text="查看 Isaac 场景", command=lambda: self.open_path(scene)).grid(
+                row=1, column=4, sticky="e", padx=(14, 0), pady=(7, 0))
 
         self.bank_frame = ttk.Frame(controls)
         self.bank_frame.grid(row=2, column=0, columnspan=5, sticky="ew", pady=(7, 0))
@@ -107,7 +108,6 @@ class ExperimentWindow:
         self.tabs = ttk.Notebook(outer)
         self.tabs.grid(row=2, column=0, sticky="nsew")
         self.playback = PlaybackView(self.tabs, method_labels=METHODS)
-        self.playback.on_pose = self.set_preview_pose
         self.tabs.add(self.playback, text="采图记录与逐步精度")
         self.overview = ttk.Frame(self.tabs)
         self.tabs.add(self.overview, text="精度曲线总览", state="disabled")
@@ -115,14 +115,6 @@ class ExperimentWindow:
         self.chart.pack(fill="both", expand=True)
         self.chart.bind("<Configure>", self.draw_chart)
         self.chart.bind("<Map>", self.draw_chart)
-        self.robot_tab = ttk.Frame(self.tabs)
-        self.tabs.add(self.robot_tab, text="机器人三维视图")
-        tools = ttk.Frame(self.robot_tab)
-        tools.pack(side="bottom", fill="x", padx=4, pady=4)
-        scene = ROOT / "Open_HandEye_Isaac.cmd"
-        if scene.is_file():
-            ttk.Button(tools, text="查看 Isaac 机器人场景", command=lambda: self.open_path(scene)).pack(side="left")
-        self.tabs.bind("<<NotebookTabChanged>>", self.tab_changed)
 
         footer = ttk.Frame(outer)
         footer.grid(row=3, column=0, sticky="ew", pady=(7, 0))
@@ -263,7 +255,7 @@ class ExperimentWindow:
         self.playback.clear()
         self.files.clear()
         self.chart.delete("all")
-        self.chart_image = self.result = self.pose = None
+        self.chart_image = self.result = None
         self.open_button.configure(state="disabled")
         for button in self.file_buttons.values():
             button.configure(state="disabled")
@@ -290,22 +282,6 @@ class ExperimentWindow:
             self.chart.create_image(width / 2, height / 2, image=self.chart_image)
         except OSError:
             self.chart.create_text(width / 2, height / 2, text="无法读取精度曲线图。")
-
-    def tab_changed(self, event=None):
-        active = self.tabs.select()
-        if active != str(self.playback):
-            self.playback.stop()
-        if active == str(self.overview):
-            self.draw_chart()
-        if active == str(self.robot_tab):
-            if self.orbit is None:
-                self.orbit = OrbitPanel(self.robot_tab)
-                self.orbit.pack(fill="both", expand=True)
-            if self.pose is not None:
-                self.orbit.set_pose(self.pose)
-
-    def set_preview_pose(self, q):
-        self.pose = q
 
     def locate_policy(self):
         subprocess.Popen(["explorer.exe", f"/select,{ROOT / 'my_policy.py'}"])

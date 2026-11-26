@@ -8,6 +8,8 @@ from tkinter import ttk
 
 from PIL import Image, ImageTk
 
+from .orbit import OrbitPanel
+
 
 METRICS = {
     "平移误差 (mm)": "translation_mm",
@@ -82,14 +84,14 @@ class _RunPanel(ttk.Frame):
         self.summary = _json(folder / "summary.json")
         self.series = {key: [_number(r.get(key)) for r in self.rows] for key in METRICS.values()}
         actions = folder / "actions.json"
-        self.poses = {str(a["id"]): a["q"] for a in _json(actions)} if actions.exists() else {}
+        self.poses = {str(a["id"]): a.get("q") for a in _json(actions)} if actions.is_file() else {}
 
-        self.columnconfigure(0, weight=2)
-        self.columnconfigure(1, weight=3)
-        self.columnconfigure(2, weight=5)
-        self.rowconfigure(1, weight=1)
+        self.columnconfigure(0, weight=0)
+        self.columnconfigure((1, 2), weight=3, uniform="views")
+        self.columnconfigure(3, weight=4, uniform="views")
+        self.rowconfigure(2, weight=1)
         header = ttk.Frame(self)
-        header.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 3))
+        header.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, 3))
         header.columnconfigure(1, weight=1)
         ttk.Label(header, text=f"{role}  {owner.method_labels.get(method, method)}",
                   foreground=color).grid(row=0, column=0, sticky="w")
@@ -101,7 +103,7 @@ class _RunPanel(ttk.Frame):
         self.metric_button.grid(row=0, column=3, padx=(4, 0))
 
         records = ttk.Frame(self)
-        records.grid(row=1, column=0, sticky="nsew")
+        records.grid(row=1, column=0, rowspan=2, sticky="nsew")
         records.rowconfigure(0, weight=1)
         records.columnconfigure(0, weight=1)
         columns = ("attempt", "id", "result", "corners")
@@ -120,23 +122,27 @@ class _RunPanel(ttk.Frame):
             self.table.insert("", "end", iid=str(i), values=values, tags=() if ok else ("failed",))
         self.table.bind("<<TreeviewSelect>>", self._select_record)
 
-        self.camera = tk.Canvas(self, width=140, height=85, bg="#19242d", highlightthickness=0)
-        self.camera.grid(row=1, column=1, sticky="nsew", padx=(6, 5))
+        ttk.Label(self, text="腕部相机 · 标定板图像").grid(row=1, column=1, sticky="w", padx=5)
+        ttk.Label(self, text="机器人三维视图").grid(row=1, column=2, sticky="w", padx=5)
+        self.camera = tk.Canvas(self, width=130, height=85, bg="#19242d", highlightthickness=0)
+        self.camera.grid(row=2, column=1, sticky="nsew", padx=(5, 0))
         self.camera.bind("<Configure>", self.draw_image)
-        self.chart = tk.Canvas(self, width=245, height=85, bg="#ffffff", highlightthickness=0)
-        self.chart.grid(row=1, column=2, sticky="nsew")
+        self.orbit = OrbitPanel(self, compact=True)
+        self.orbit.grid(row=2, column=2, sticky="nsew", padx=5)
+        self.chart = tk.Canvas(self, width=200, height=85, bg="#ffffff", highlightthickness=0)
+        self.chart.grid(row=1, column=3, rowspan=2, sticky="nsew")
         self.chart.bind("<Configure>", self.draw_curve)
         self.detail = tk.StringVar(self)
         self.values = tk.StringVar(self)
-        ttk.Label(self, textvariable=self.detail).grid(row=2, column=0, columnspan=3, sticky="w", pady=(2, 0))
-        ttk.Label(self, textvariable=self.values).grid(row=3, column=0, columnspan=3, sticky="w")
+        ttk.Label(self, textvariable=self.detail).grid(row=3, column=0, columnspan=4, sticky="w", pady=(2, 0))
+        ttk.Label(self, textvariable=self.values).grid(row=4, column=0, columnspan=4, sticky="w")
 
     def _select_record(self, _event):
         selected = self.table.selection()
         if selected and int(selected[0]) != self.index:
             self.owner.seek(self, int(selected[0]))
 
-    def show(self, index, *, notify=True):
+    def show(self, index):
         self.index = index
         row = self.rows[index]
         attempt = row["attempt"]
@@ -146,7 +152,7 @@ class _RunPanel(ttk.Frame):
             self.table.selection_set(iid)
         self.table.focus(iid)
         self.table.see(iid)
-        self.step.set(f"本轮成功 {self.successes} · 失败 {len(self.rows) - self.successes}     "
+        self.step.set(f"成功 {self.successes} · 失败 {len(self.rows) - self.successes}     "
                       f"第 {attempt} / {self.attempts[-1]} 拍")
         status = "采图成功" if row["success"].lower() == "true" else "采图失败"
         fit = {"True": "已更新标定", "False": "未更新标定"}.get(row.get("fit_updated"), "")
@@ -176,8 +182,7 @@ class _RunPanel(ttk.Frame):
             self.source_image = None
         self.draw_image()
         self.draw_curve()
-        if notify and self.owner.on_pose and view_id in self.poses:
-            self.owner.on_pose(self.poses[view_id])
+        self.orbit.set_q(self.poses.get(view_id))
 
     def draw_image(self, _event=None):
         canvas = self.camera
@@ -259,7 +264,6 @@ class PlaybackView(ttk.Frame):
     def __init__(self, parent, method_labels=None):
         super().__init__(parent)
         self.method_labels = method_labels or METHOD_NAMES
-        self.on_pose = None
         self.index = {}
         self.methods = []
         self.panels = []
@@ -288,7 +292,9 @@ class PlaybackView(ttk.Frame):
         self.together.pack(side="left")
         self.pause_together = ttk.Button(self.group_controls, text="一起暂停", command=self.stop)
         self.pause_together.pack(side="left", padx=(4, 0))
-        self.empty = ttk.Label(self, text="完成实验后可查看逐拍精度曲线、腕部图像和采图记录。", anchor="center")
+        self.orbit_hint = ttk.Label(toolbar, text="拖动三维图环绕 · 滚轮缩放 · 双击复位")
+        self.empty = ttk.Label(self, text="完成实验后可逐拍查看采图记录、标定板图像、机器人姿态和精度曲线。",
+                               anchor="center")
         self.empty.grid(row=1, column=0, sticky="nsew")
 
     def load(self, trial, methods=None):
@@ -321,11 +327,12 @@ class PlaybackView(ttk.Frame):
             values = (v for panel in self.panels for v in panel.series[key] if v is not None)
             self.ylims[key] = max(values, default=0) * 1.05 or 1
         self.sync_metric_selector()
-        for i, panel in enumerate(self.panels):
-            panel.show(len(panel.rows) - 1, notify=(i == 0))
+        for panel in self.panels:
+            panel.show(len(panel.rows) - 1)
         if len(self.panels) == 2:
             self.group_controls.pack(side="right")
             self._refresh_group_buttons()
+        self.orbit_hint.pack(side="left")
 
     def sync_metric_selector(self):
         labels = {panel.metric.get() for panel in self.panels}
@@ -344,6 +351,7 @@ class PlaybackView(ttk.Frame):
         self.panels.clear()
         self.rowconfigure(2, weight=0, uniform="")
         self.group_controls.pack_forget()
+        self.orbit_hint.pack_forget()
 
     def clear(self):
         self._remove_panels()
@@ -424,8 +432,8 @@ class PlaybackView(ttk.Frame):
         self._play_together(begin)
 
     def _show_together(self, index):
-        for i, panel in enumerate(self.panels):
-            panel.show(min(index, len(panel.rows) - 1), notify=(i == 0))
+        for panel in self.panels:
+            panel.show(min(index, len(panel.rows) - 1))
 
     def _play_together(self, index):
         self.group_job = None
