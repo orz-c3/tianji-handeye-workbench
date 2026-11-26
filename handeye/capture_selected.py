@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .experiment import CameraSource, GRID_METHODS, METHODS, run, save_image, write_json
+from .experiment import CameraSource, METHODS, RGBD_METHODS, run, save_image, write_json
 from .isaac_scene import IsaacCamera
 from .kinematics import BASE_LINK, MODEL_ID, TCP_LINK, URDF_SHA256
 from .model_geometry import APPEARANCE_PATH
@@ -30,7 +30,7 @@ class RoundCamera:
         self.budget = budget
         # Build exactly the command catalogue used by experiment.run. Only arm methods
         # need the variable-orientation candidate generator.
-        for grid in dict.fromkeys(method in GRID_METHODS for method in methods):
+        for grid in dict.fromkeys(method in RGBD_METHODS for method in methods):
             layout = CameraSource("pinhole", directory, seed, grid=grid, comparison=True, depth=True)
             self.holdouts = layout.fixed_test_ids
             self.reference = layout.base_reference
@@ -43,13 +43,44 @@ class RoundCamera:
         self.ids_by_q = {tuple(row["q"]): i for i, row in self.rows.items()}
         if len(self.ids_by_q) != len(self.rows):
             raise ValueError("Duplicate joint configurations in the acquisition pool")
+        self.captured_by_q = {}
 
     def truth(self):
         return self._truth
 
+    def register_observation_views(self, views):
+        """Record the entire generated pool so offline scoring sees the same alternatives."""
+        for view in views:
+            if view.id < 3000:
+                raise ValueError(f"Observation candidate overlaps a reserved view ID: {view.id}")
+            if self.ids_by_q.get(tuple(view.q)) in self.holdouts:
+                raise ValueError(f"Observation candidate {view.id} duplicates a held-out command")
+            if view.id in self.rows:
+                self._check_view(view)
+                continue
+            self.rows[view.id] = dict(id=view.id, role="observation", q=view.q.tolist(),
+                                      T_base_gripper=view.T_base_gripper.tolist())
+            self.ids_by_q.setdefault(tuple(view.q), view.id)
+
+    def _check_view(self, view):
+        row = self.rows[view.id]
+        if not (np.allclose(view.q, row["q"], rtol=0, atol=1e-10)
+                and np.allclose(view.T_base_gripper, row["T_base_gripper"], rtol=0, atol=1e-9)):
+            raise ValueError(f"Command for view {view.id} differs from its registered pose")
+
+    def acquire_view(self, view):
+        self._check_view(view)
+        return self._acquire(view.id)
+
     def acquire(self, q):
-        view_id = self.ids_by_q[tuple(q)]
+        return self._acquire(self.ids_by_q[tuple(q)])
+
+    def _acquire(self, view_id):
         row = self.rows[view_id]
+        key = tuple(row["q"])
+        if key in self.captured_by_q and "image" not in row:
+            original = self.rows[self.captured_by_q[key]]
+            row.update({field: original[field] for field in ("image", "depth", "T_measured")})
         if "image" in row:
             raw = np.fromfile(self.directory / row["image"], dtype=np.uint8)
             bgr = cv2.imdecode(raw, cv2.IMREAD_COLOR)
@@ -57,7 +88,7 @@ class RoundCamera:
                 raise OSError(f"Cannot decode stored frame at view {view_id}")
             self.last_depth = np.load(self.directory / row["depth"], allow_pickle=False)
             return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), np.asarray(row["T_measured"])
-        rgb, measured = self.sensor.acquire(q)
+        rgb, measured = self.sensor.acquire(np.asarray(row["q"]))
         self.last_depth = self.sensor.last_depth
         image = f"view_{view_id:03d}.png"
         depth = f"depth_{view_id:03d}.npy"
@@ -65,6 +96,7 @@ class RoundCamera:
         np.save(self.directory / depth, self.last_depth, allow_pickle=False)
         row.update(image=image, depth=depth, T_measured=measured.tolist())
         self.capture_order.append(view_id)
+        self.captured_by_q[key] = view_id
         print(f"LIVE_FRAME {self.seed} {view_id}", flush=True)
         return rgb, measured
 
@@ -76,7 +108,9 @@ class RoundCamera:
             if len(ids) != len(actions) or len(ids) != self.budget or ids.intersection(self.holdouts):
                 raise ValueError(f"Unexpected acquisition sequence in {folder}")
             expected.update(ids)
-        if set(self.capture_order) != expected or len(self.capture_order) != len(expected):
+        recorded = {i for i, row in self.rows.items() if "image" in row}
+        expected_commands = {tuple(self.rows[i]["q"]) for i in expected}
+        if recorded != expected or len(self.capture_order) != len(expected_commands):
             raise ValueError(f"Captured frames differ from selected and held-out views for seed {self.seed}")
         x, board = self.truth()
         write_json(self.directory / "truth.json", dict(T_gripper_camera=x.tolist(), T_base_board=board.tolist()))
@@ -103,8 +137,8 @@ def main():
     args = parser.parse_args()
     if len(set(args.seeds)) != len(args.seeds) or min(args.seeds) < 0:
         parser.error("Use unique, non-negative seeds")
-    if len(args.methods) > 2 or len(set(args.methods)) != len(args.methods) or not 1 <= args.budget <= 48:
-        parser.error("Select one or two distinct methods and a budget between 1 and 48")
+    if len(args.methods) > 3 or len(set(args.methods)) != len(args.methods) or not 1 <= args.budget <= 48:
+        parser.error("Select one to three distinct methods and a budget between 1 and 48")
     trial = args.trial.resolve()
     with IsaacCamera(headless=True, depth=True) as sensor:
         for seed in args.seeds:

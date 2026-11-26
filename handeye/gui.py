@@ -20,12 +20,13 @@ from .playback import PlaybackView
 METHODS = {
     "cvg25_grid": "CVG25（固定网格 RGB-D）",
     "cvg25_nbv": "信息增益 NBV + CVG25（RGB-D）",
+    "crv2023": "CRV 2023",
     "information": "信息增益 NBV + Park–Martin",
     "diversity": "位姿多样性 + Park–Martin",
     "random": "随机选点 + Park–Martin",
     "custom": "我的选点策略 + Park–Martin",
 }
-NO_SECONDARY = "无（仅运行主方法）"
+NO_SECONDARY = "无"
 BACKENDS = {
     "isaac-live": "Isaac 实时采图（每次重新拍摄）",
     "replay": "回放已保存图库",
@@ -57,6 +58,7 @@ class ExperimentWindow:
 
         self.method = tk.StringVar(value=METHODS["cvg25_grid"])
         self.secondary = tk.StringVar(value=METHODS["cvg25_nbv"])
+        self.third = tk.StringVar(value=NO_SECONDARY)
         self.backend = tk.StringVar(value=BACKENDS["isaac-live"])
         self.budget = tk.StringVar(value="48")
         self.bank_name = tk.StringVar(value=DEFAULT_BANK_LABEL)
@@ -68,17 +70,19 @@ class ExperimentWindow:
         outer.rowconfigure(2, weight=1)
         controls = ttk.Frame(outer)
         controls.grid(row=0, column=0, sticky="ew")
-        controls.columnconfigure(1, weight=2)
-        controls.columnconfigure(3, weight=3)
+        controls.columnconfigure((1, 3, 5), weight=1)
         ttk.Label(controls, text="主方法").grid(row=0, column=0, sticky="w", padx=(0, 8))
         self.method_control = ttk.Combobox(controls, textvariable=self.method, values=list(METHODS.values()),
-                                           state="readonly", width=25)
-        self.method_control.grid(row=0, column=1, sticky="ew", padx=(0, 18))
+                                           state="readonly", width=18)
+        self.method_control.grid(row=0, column=1, sticky="ew", padx=(0, 10))
         ttk.Label(controls, text="副方法").grid(row=0, column=2, sticky="w", padx=(0, 8))
-        self.secondary_control = ttk.Combobox(controls, textvariable=self.secondary, state="readonly", width=25)
-        self.secondary_control.grid(row=0, column=3, sticky="ew")
+        self.secondary_control = ttk.Combobox(controls, textvariable=self.secondary, state="readonly", width=18)
+        self.secondary_control.grid(row=0, column=3, sticky="ew", padx=(0, 10))
+        ttk.Label(controls, text="第三方法").grid(row=0, column=4, sticky="w", padx=(0, 8))
+        self.third_control = ttk.Combobox(controls, textvariable=self.third, state="readonly", width=18)
+        self.third_control.grid(row=0, column=5, sticky="ew")
         self.run_button = ttk.Button(controls, text="运行实验", command=self.run)
-        self.run_button.grid(row=0, column=4, sticky="e", padx=(14, 0))
+        self.run_button.grid(row=1, column=5, sticky="e", pady=(7, 0))
 
         ttk.Label(controls, text="采图方式").grid(row=1, column=0, sticky="w", pady=(7, 0), padx=(0, 8))
         self.backend_control = ttk.Combobox(controls, textvariable=self.backend, values=list(BACKENDS.values()),
@@ -93,7 +97,7 @@ class ExperimentWindow:
                 row=1, column=4, sticky="e", padx=(14, 0), pady=(7, 0))
 
         self.bank_frame = ttk.Frame(controls)
-        self.bank_frame.grid(row=2, column=0, columnspan=5, sticky="ew", pady=(7, 0))
+        self.bank_frame.grid(row=2, column=0, columnspan=6, sticky="ew", pady=(7, 0))
         self.bank_frame.columnconfigure(1, weight=1)
         self.bank_button = ttk.Button(self.bank_frame, text="选择回放图库", command=self.pick_bank)
         self.bank_button.grid(row=0, column=0)
@@ -131,7 +135,8 @@ class ExperimentWindow:
         self.history_button.pack(side="right")
         self.policy_button = ttk.Button(footer, text="定位我的策略文件", command=self.locate_policy)
         self.method.trace_add("write", self.method_changed)
-        self.secondary.trace_add("write", self.settings_changed)
+        self.secondary.trace_add("write", self.method_changed)
+        self.third.trace_add("write", self.settings_changed)
         self.backend.trace_add("write", self.backend_changed)
         self.budget.trace_add("write", self.settings_changed)
         self.method_changed()
@@ -140,7 +145,7 @@ class ExperimentWindow:
 
     def selected_methods(self):
         return [next(key for key, label in METHODS.items() if label == choice)
-                for choice in (self.method.get(), self.secondary.get()) if choice != NO_SECONDARY]
+                for choice in (self.method.get(), self.secondary.get(), self.third.get()) if choice != NO_SECONDARY]
 
     def selected_backend(self):
         return next(key for key, label in BACKENDS.items() if label == self.backend.get())
@@ -159,10 +164,17 @@ class ExperimentWindow:
         self.secondary_control.configure(values=choices)
         if self.secondary.get() not in choices:
             self.secondary.set(NO_SECONDARY)
+        third_choices = [NO_SECONDARY]
+        if self.secondary.get() != NO_SECONDARY:
+            third_choices.extend(label for label in choices[1:] if label != self.secondary.get())
+        self.third_control.configure(values=third_choices,
+                                     state="readonly" if len(third_choices) > 1 else "disabled")
+        if self.third.get() not in third_choices:
+            self.third.set(NO_SECONDARY)
         self.settings_changed()
 
     def settings_changed(self, *_):
-        if METHODS["custom"] in (self.method.get(), self.secondary.get()):
+        if "custom" in self.selected_methods():
             self.policy_button.pack(side="right", padx=5)
         else:
             self.policy_button.pack_forget()
@@ -289,6 +301,7 @@ class ExperimentWindow:
     def lock_controls(self, running):
         for widget in (self.method_control, self.secondary_control, self.backend_control):
             widget.configure(state="disabled" if running else "readonly")
+        self.third_control.configure(state="disabled" if running or self.secondary.get() == NO_SECONDARY else "readonly")
         for widget in (self.run_button, self.budget_control, self.bank_button,
                        self.bank_reset, self.history_button):
             widget.configure(state="disabled" if running else "normal")

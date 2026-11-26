@@ -15,6 +15,7 @@ GRID_METHODS = ("cvg25_grid", "cvg25_nbv")
 LABELS = {
     "cvg25_grid": "CVG25 固定网格",
     "cvg25_nbv": "信息增益 NBV + CVG25",
+    "crv2023": "CRV 2023",
     "information": "信息增益 NBV + Park–Martin",
     "diversity": "位姿多样性 + Park–Martin",
     "random": "随机选点 + Park–Martin",
@@ -24,7 +25,7 @@ METRICS = ("translation_mm", "rotation_deg", "heldout_rmse_px")
 AXIS_LABELS = ("平移误差（mm）", "旋转误差（°）", "留出图重投影 RMSE（px）")
 AUDIT_IMAGE = "候选增益检验.png"
 REPORT = "实验报告.html"
-COLORS = ("#566d82", "#00766b")
+COLORS = ("#566d82", "#00766b", "#b45424")
 
 
 def load(path):
@@ -103,8 +104,8 @@ def summarize(trial, config=None):
     if seeds is None:
         seeds = sorted(int(d.name.removeprefix("seed_")) for d in (trial / "runs").glob("seed_*") if d.is_dir())
     budget = config.get("budget")
-    if len(methods) not in (1, 2) or len(set(methods)) != len(methods) or any(m not in LABELS for m in methods):
-        raise ValueError("报告需要一或两种不同的实验方法")
+    if not 1 <= len(methods) <= 3 or len(set(methods)) != len(methods) or any(m not in LABELS for m in methods):
+        raise ValueError("报告需要一至三种不同的实验方法")
     if not seeds or len(set(seeds)) != len(seeds):
         raise ValueError("报告需要至少一组结果，每组记录只能出现一次")
 
@@ -127,7 +128,7 @@ def summarize(trial, config=None):
             pair["valid_grid"] = runs["cvg25_grid"][0]["successes"]
         if "cvg25_nbv" in runs:
             pair.update(_selected_gain(runs["cvg25_nbv"][2]))
-        if set(runs) == set(GRID_METHODS):
+        if set(GRID_METHODS) <= runs.keys():
             pair["terminal_max_abs_X"] = _grid_pair(runs, budget)
         curves = np.stack([run[1] for run in runs.values()])
         usable = np.isfinite(curves).all(axis=(0, 2))
@@ -203,7 +204,7 @@ def plot(trial, data, result, audit=None):
             color = COLORS[j]
             if len(data) > 1:
                 ax.fill_between(steps, lower, upper, color=color, alpha=.13, linewidth=0)
-            ax.plot(steps, avg, label=LABELS[method], color=color, lw=2, ls="--" if len(methods) == 2 and j == 0 else "-",
+            ax.plot(steps, avg, label=LABELS[method], color=color, lw=2, ls=("--", "-", "-.")[j] if len(methods) > 1 else "-",
                     marker="o", markersize=2.5)
         samples = data[:, :, :, k]
         finite = samples[np.isfinite(samples)]
@@ -278,12 +279,12 @@ def _write_report(trial, result, audit, config):
     rounds = len(result["pairs"])
     methods = result["methods"]
     budget = result["budget"]
-    paired = len(methods) == 2
     names = [LABELS[m] for m in methods]
     source = {"isaac-live": "Isaac 重新采集", "replay": "回放已有图库", "pinhole": "快速针孔仿真"}.get(
         config.get("backend"), "历史实验记录")
-    title = f"{budget} 点手眼标定{'配对' if paired else '单方法'}实验报告"
-    roles = ["主方法", "副方法"]
+    comparison_type = {1: "单方法", 2: "配对", 3: "三方法配对"}[len(methods)]
+    title = f"{budget} 点手眼标定{comparison_type}实验报告"
+    roles = ["主方法", "副方法", "第三方法"]
     labels = "　·　".join(f"{role}　{name}" for role, name in zip(roles, names))
     picture = curve_name(budget)
     summary_rows = []
@@ -335,7 +336,7 @@ def _write_report(trial, result, audit, config):
     if "cvg25_nbv" in methods:
         count = sum(p["selected_gain_count"] for p in result["pairs"])
         rho = result["selected_gain_mean_within_run_spearman"]
-        gain = "<h2>预测信息增益与实际改善</h2>"
+        gain = "<h2>信息增益 NBV + CVG25 的预测增益与实际改善</h2>"
         if count:
             correlation = "各组可计算的 Spearman 相关系数均值" if rounds > 1 else "Spearman 相关系数"
             gain += (f"<p>主动选点中有 {count} 次同时记录了预测增益和留出误差变化。"
@@ -379,16 +380,18 @@ def _write_report(trial, result, audit, config):
         reproduce = "在实验台选择快速针孔仿真，使用相同的预算和方法。"
     else:
         reproduce = "在实验台选择回放，打开对应数据组的图库，使用相同的预算和方法。"
-    if paired and set(methods) == set(GRID_METHODS):
-        scheme = "两种方法使用同一个 48 点网格和 CVG25 的 Nelder–Mead + SVD 求解器。"
-        if budget == 48:
-            scheme += "两组均走完同一批 48 个位置，报告已核对最终观测点及标定参数。"
-    elif paired and any(m in GRID_METHODS for m in methods):
-        scheme = "CVG25 使用固定朝向的网格和 RGB-D 点配准，另一方法使用多朝向视点和 Park–Martin 求解器。每组数据的留出测试视点由两种方法共享。"
-    elif paired:
-        scheme = "两种方法使用共同的多朝向候选视点、留出测试集和 Park–Martin 求解器。"
-    else:
-        scheme = ""
+    scheme = "同一组内，各方法使用同一批留出测试图。" if len(methods) > 1 else ""
+    grid_names = [LABELS[m] for m in methods if m in GRID_METHODS]
+    if grid_names:
+        scheme += f"{'、'.join(grid_names)}使用固定朝向的 48 点网格和 CVG25 求解器。"
+        if len(grid_names) == 2 and budget == 48:
+            scheme += "已核对完整网格的最终有效观测和标定参数。"
+    if "crv2023" in methods:
+        scheme += ("本实验台的 CRV 2023 采用三角形初始化，再从期望的板心像素与深度生成候选视点，"
+                   "按七维 RGB-D 预测信息增益选点，用 CVG25 求解器估计手眼外参与深度倍率。")
+    park_methods = [LABELS[m] for m in methods if m not in (*GRID_METHODS, "crv2023")]
+    if park_methods:
+        scheme += f"{'、'.join(park_methods)}使用多朝向机械臂视点及 Park–Martin 求解器。"
     source_text = f"{rounds} 组数据 · {source}" if rounds > 1 else source
     curve_caption = "横轴为算法已经选择的视点数，缺少估计的步骤留空。"
     final_text = "下表列出各方法最后一次拍摄后的误差。"

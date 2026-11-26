@@ -25,8 +25,10 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DATA = ROOT / "datasets" / "tianji_full_body_rgbd"
 GRID_DATA = ROOT / "datasets" / "tianji_cvg25_grid_rgbd"
 NBV_METHODS = ("information", "random", "diversity", "custom")
-GRID_METHODS = ("cvg25_grid", "cvg25_nbv")
-METHODS = (*NBV_METHODS, *GRID_METHODS)
+DEFAULT_GRID_METHODS = ("cvg25_grid", "cvg25_nbv")
+GRID_METHODS = DEFAULT_GRID_METHODS
+RGBD_METHODS = (*GRID_METHODS, "crv2023")
+METHODS = (*NBV_METHODS, *RGBD_METHODS)
 DEFAULT_RESULTS = ROOT / "results" / "tianji"
 BOOTSTRAP = 5
 HOLDOUT = 6
@@ -37,11 +39,12 @@ def write_json(path, value):
 
 
 def default_budget(method):
-    return 48 if method in GRID_METHODS else 12
+    return 48 if method in RGBD_METHODS else 12
 
 
 class CameraSource:
-    def __init__(self, backend, dataset, scene_seed, camera=None, depth=False, grid=False, comparison=False):
+    def __init__(self, backend, dataset, scene_seed, camera=None, depth=False, grid=False, comparison=False,
+                 observation_views=False):
         from .kinematics import RobotModel, T_FLANGE_CAMERA, T_BASE_BOARD
         self.camera = camera
         self.depth_enabled = depth
@@ -56,6 +59,7 @@ class CameraSource:
         self.seed = scene_seed
         self.robot = RobotModel()
         self.grid_views = []
+        self.recorded_observation_views = {}
         self.fixed_test_ids = None
         if backend == "replay":
             data = json.loads(manifest.read_text(encoding="utf-8-sig"))
@@ -82,9 +86,13 @@ class CameraSource:
                 self.fixed_test_ids = data["holdout_ids"]
             for v in data["views"]:
                 view = Candidate(int(v["id"]), np.array(v["q"]), np.array(v["T_base_gripper"]))
-                if combined and ((grid and view.id >= 2000) or (not grid and 1000 <= view.id < 2000)):
+                if v.get("role") == "observation":
+                    if not observation_views:
+                        continue
+                    self.recorded_observation_views[view.id] = view
+                elif combined and ((grid and view.id >= 2000) or (not grid and 1000 <= view.id < 2000)):
                     continue
-                if grid and view.id >= 1000:
+                elif grid and view.id >= 1000:
                     self.grid_views.append(view)
                 else:
                     self.views.append(view)
@@ -125,6 +133,21 @@ class CameraSource:
         if grid and (not self.grid_views or len(self.views) < HOLDOUT):
             raise ValueError("缺少固定网格数据或独立测试视点。")
 
+    def register_observation_views(self, views):
+        if self.backend == "replay":
+            recorded = self.recorded_observation_views
+            if not recorded:
+                raise ValueError("此图库缺少 CRV 2023 的观测目标候选，请使用该方法采集的图库或实时采图。")
+            if recorded.keys() != {view.id for view in views}:
+                raise ValueError("CRV 2023 重新生成的候选清单与采集时不同。请核对初始化和图库。")
+            for view in views:
+                command = recorded[view.id]
+                if not (np.allclose(view.q, command.q, rtol=0, atol=1e-8)
+                        and np.allclose(view.T_base_gripper, command.T_base_gripper, rtol=0, atol=1e-8)):
+                    raise ValueError(f"CRV 2023 候选 {view.id} 的指令与记录不符。")
+        elif self.camera is not None and hasattr(self.camera, "register_observation_views"):
+            self.camera.register_observation_views(views)
+
     def capture(self, view):
         if self.backend == "replay":
             if view.id not in self.images:
@@ -139,7 +162,10 @@ class CameraSource:
                 view = Candidate(view.id, view.q, self.measured_poses[view.id])
             return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), view
         if self.camera is not None:
-            image, pose = self.camera.acquire(view.q)
+            if hasattr(self.camera, "acquire_view"):
+                image, pose = self.camera.acquire_view(view)
+            else:
+                image, pose = self.camera.acquire(view.q)
             if self.depth_enabled:
                 self.last_depth = self.camera.last_depth
             return image, Candidate(view.id, view.q, pose)
@@ -304,7 +330,7 @@ def resolve_method(args):
     solver = getattr(args, "solver", None)
     if method and (policy or solver):
         raise ValueError("--method 已指定完整实验方法，不能同时指定 --policy 或 --solver。")
-    if method == "cvg25_nbv":
+    if method in ("cvg25_nbv", "crv2023"):
         return method, "rgbd_joint_information", "cvg25"
     if method == "cvg25_grid" or (method is None and solver == "cvg25" and not policy):
         return "cvg25_grid", "fixed_grid", "cvg25"
@@ -327,18 +353,24 @@ def save_image(path, image):
 
 def run(args, camera=None):
     method, policy_name, solver = resolve_method(args)
-    grid = method in GRID_METHODS
+    grid = method in RGBD_METHODS
     budget = args.budget if args.budget is not None else default_budget(method)
     rgbd = solver == "cvg25"
     dataset = args.dataset or (GRID_DATA if grid else DEFAULT_DATA)
-    source = CameraSource(args.backend, dataset, args.scene_seed, camera, depth=rgbd, grid=grid,
-                          comparison=getattr(args, "comparison", False))
+    backend = "pinhole" if method == "crv2023" and args.backend == "auto" and not args.dataset else args.backend
+    source = CameraSource(backend, dataset, args.scene_seed, camera, depth=rgbd, grid=grid,
+                          comparison=getattr(args, "comparison", False), observation_views=method == "crv2023")
     episode = Episode(source, budget, args.seed, solver)
     if grid:
         from .cvg25_views import grid_order
-        planned_ids = grid_order(source.grid_views, budget)
-        if method == "cvg25_nbv":
+        if method in GRID_METHODS:
+            planned_ids = grid_order(source.grid_views, budget)
+        if method in ("cvg25_nbv", "crv2023"):
             from .cvg25_nbv import select_rgbd_view
+        if method == "crv2023":
+            from .crv2023 import generate_observation_views, select_bootstrap_view
+            bootstrap_commands = []
+            frozen = False
     else:
         policy = policy_named(policy_name)
     rng = np.random.default_rng([args.seed, 571])
@@ -353,7 +385,23 @@ def run(args, camera=None):
                  "q": episode.pool[i].q.tolist()} for i in planned_ids]})
     for index in range(budget):
         if grid:
-            if method == "cvg25_nbv" and episode.X is not None:
+            if method == "crv2023" and episode.X is None:
+                action, decision = select_bootstrap_view(episode.pool.values(), episode.observations,
+                                                         source.base_reference)
+                bootstrap_commands.append(episode.pool[action])
+            elif method in ("cvg25_nbv", "crv2023") and episode.X is not None:
+                if method == "crv2023" and not frozen:
+                    views, plan = generate_observation_views(source.robot, episode.X, episode.depth_scale,
+                                                             source.base_reference, K, episode.observations,
+                                                             bootstrap_commands)
+                    plan["frozen_after_attempt"] = index
+                    write_json(folder / "acquisition_plan.json", plan)
+                    if len(views) < budget - index:
+                        raise ValueError(f"CRV 2023 生成 {len(views)} 个可达候选，剩余预算为 {budget - index}。"
+                                         f"初始化与筛选结果已保存到 {folder / 'acquisition_plan.json'}。")
+                    source.register_observation_views(views)
+                    episode.pool = {view.id: view for view in views}
+                    frozen = True
                 action, decision = select_rgbd_view(episode.pool.values(), episode.observations,
                                                     episode.X, episode.depth_scale, source.base_reference, K)
             else:
@@ -449,7 +497,7 @@ def main():
     parser.add_argument("--backend", choices=("auto", "pinhole", "replay", "isaac-live"), default="auto")
     parser.add_argument("--dataset", type=Path)
     parser.add_argument("--output", type=Path, default=DEFAULT_RESULTS)
-    parser.add_argument("--budget", type=int, help="Acquisition attempts (default: 48 for CVG25 grid methods, 12 otherwise)")
+    parser.add_argument("--budget", type=int, help="Acquisition attempts (default: 48 for RGB-D methods, 12 otherwise)")
     parser.add_argument("--progress-json", action="store_true", help="Emit per-frame results for the desktop panel")
     parser.add_argument("--seed", type=int, default=2023)
     parser.add_argument("--scene-seed", type=int, default=2023)

@@ -19,6 +19,7 @@ METRICS = {
 METHOD_NAMES = {
     "cvg25_grid": "CVG25（固定网格 RGB-D）",
     "cvg25_nbv": "信息增益 NBV + CVG25（RGB-D）",
+    "crv2023": "CRV 2023",
     "information": "信息增益（NBV）", "diversity": "位姿多样性",
     "random": "随机选点", "custom": "我的选点策略",
 }
@@ -67,7 +68,7 @@ def _formatted(value):
 
 class _RunPanel(ttk.Frame):
     def __init__(self, owner, method, folder, role, color, metric):
-        super().__init__(owner, padding=(4, 3), relief="groove", borderwidth=1)
+        super().__init__(owner.panel_stack, padding=(4, 3), relief="groove", borderwidth=1)
         self.owner = owner
         self.color = color
         self.metric = metric
@@ -281,7 +282,7 @@ class PlaybackView(ttk.Frame):
         self.round_box.pack(side="left", padx=(4, 12))
         self.round_box.bind("<<ComboboxSelected>>", self._round_changed)
         self.metric = tk.StringVar(self, value=next(iter(METRICS)))
-        self.panel_metrics = [tk.StringVar(self, value=self.metric.get()) for _ in range(2)]
+        self.panel_metrics = [tk.StringVar(self, value=self.metric.get()) for _ in range(3)]
         self.metric_label = ttk.Label(toolbar, text="统一切换指标")
         self.metric_label.pack(side="left")
         metric_box = ttk.Combobox(toolbar, state="readonly", textvariable=self.metric, width=19, values=list(METRICS))
@@ -293,16 +294,37 @@ class PlaybackView(ttk.Frame):
         self.pause_together = ttk.Button(self.group_controls, text="一起暂停", command=self.stop)
         self.pause_together.pack(side="left", padx=(4, 0))
         self.orbit_hint = ttk.Label(toolbar, text="拖动三维图环绕 · 滚轮缩放 · 双击复位")
+        self.viewport = tk.Canvas(self, width=1, height=1, highlightthickness=0)
+        self.scroll = ttk.Scrollbar(self, orient="vertical", command=self.viewport.yview)
+        self.viewport.configure(yscrollcommand=self.scroll.set)
+        self.panel_stack = ttk.Frame(self.viewport)
+        self.panel_stack.columnconfigure(0, weight=1)
+        self.panel_window = self.viewport.create_window(0, 0, anchor="nw", window=self.panel_stack)
+        self.viewport.bind("<Configure>", self._size_panels)
+        self.panel_stack.bind("<Configure>", self._size_panels)
         self.empty = ttk.Label(self, text="完成实验后可逐拍查看采图记录、标定板图像、机器人姿态和精度曲线。",
                                anchor="center")
         self.empty.grid(row=1, column=0, sticky="nsew")
+
+    def _size_panels(self, _event=None):
+        if not self.panels:
+            return
+        width = self.viewport.winfo_width()
+        height = self.viewport.winfo_height()
+        content_height = max(height, self.panel_stack.winfo_reqheight())
+        self.viewport.itemconfigure(self.panel_window, width=width, height=content_height)
+        self.viewport.configure(scrollregion=(0, 0, width, content_height))
+        if content_height > height:
+            self.scroll.grid(row=1, column=1, sticky="ns")
+        else:
+            self.scroll.grid_remove()
 
     def load(self, trial, methods=None):
         index = _run_index(Path(trial))
         if not index:
             raise ValueError(f"没有已完成的采图记录：{trial}")
         methods = list(methods) if methods is not None else list(next(iter(index.values())))
-        if len(methods) not in (1, 2) or any(m not in folders for folders in index.values() for m in methods):
+        if len(methods) not in (1, 2, 3) or any(m not in folders for folders in index.values() for m in methods):
             raise ValueError("所选方法的采图记录不完整。")
         self.clear()
         self.index, self.methods = index, methods
@@ -315,13 +337,15 @@ class PlaybackView(ttk.Frame):
     def _round_changed(self, _event=None):
         self._remove_panels()
         self.empty.grid_remove()
+        self.viewport.grid(row=1, column=0, sticky="nsew")
         selected = list(self.index)[self.round_box.current()]
         for i, method in enumerate(self.methods):
             panel = _RunPanel(self, method, self.index[selected][method],
-                              ("主方法", "副方法")[i], ("#176887", "#ae5128")[i], self.panel_metrics[i])
+                              ("主方法", "副方法", "第三方法")[i],
+                              ("#176887", "#ae5128", "#367246")[i], self.panel_metrics[i])
             self.panels.append(panel)
-            self.rowconfigure(i + 1, weight=1, uniform="runs")
-            panel.grid(row=i + 1, column=0, sticky="nsew", pady=(0, 3))
+            self.panel_stack.rowconfigure(i, weight=1, uniform="runs")
+            panel.grid(row=i, column=0, sticky="nsew", pady=(0, 3))
         self.xmax = max(p.attempts[-1] for p in self.panels)
         for key in METRICS.values():
             values = (v for panel in self.panels for v in panel.series[key] if v is not None)
@@ -329,7 +353,8 @@ class PlaybackView(ttk.Frame):
         self.sync_metric_selector()
         for panel in self.panels:
             panel.show(len(panel.rows) - 1)
-        if len(self.panels) == 2:
+        self._size_panels()
+        if len(self.panels) > 1:
             self.group_controls.pack(side="right")
             self._refresh_group_buttons()
         self.orbit_hint.pack(side="left")
@@ -346,10 +371,13 @@ class PlaybackView(ttk.Frame):
 
     def _remove_panels(self):
         self.stop()
-        for panel in self.panels:
+        for i, panel in enumerate(self.panels):
             panel.destroy()
+            self.panel_stack.rowconfigure(i, weight=0, uniform="")
         self.panels.clear()
-        self.rowconfigure(2, weight=0, uniform="")
+        self.viewport.yview_moveto(0)
+        self.viewport.grid_remove()
+        self.scroll.grid_remove()
         self.group_controls.pack_forget()
         self.orbit_hint.pack_forget()
 
@@ -424,7 +452,7 @@ class PlaybackView(ttk.Frame):
         self.pause_together.state(["!disabled" if playing else "disabled"])
 
     def play_together(self):
-        if len(self.panels) != 2 or self.group_job is not None:
+        if len(self.panels) < 2 or self.group_job is not None:
             return
         self.stop()
         at_end = all(p.index == len(p.rows) - 1 for p in self.panels)

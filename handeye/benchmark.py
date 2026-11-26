@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
-from .experiment import METHODS, NBV_METHODS, ROOT, run
+from .experiment import METHODS, NBV_METHODS, RGBD_METHODS, ROOT, run
 
 
 def main():
@@ -27,7 +27,7 @@ def main():
     if args.methods and args.solver:
         p.error("--methods specifies complete methods; omit --solver.")
     selections = args.methods or args.policies or ["random", "diversity", "information"]
-    grid_methods = {"cvg25_grid", "cvg25_nbv"}
+    grid_methods = set(RGBD_METHODS)
     if args.budget is None:
         args.budget = 48 if set(selections) <= grid_methods else 12
     if args.paired_captures and (args.backend == "pinhole" or not set(selections) <= grid_methods):

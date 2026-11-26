@@ -1,4 +1,4 @@
-"""Run one or two hand-eye methods with a shared budget and generate the experiment report."""
+"""Compare up to three hand-eye methods with shared holdouts and a common budget."""
 import argparse
 from contextlib import redirect_stdout
 from datetime import datetime
@@ -14,7 +14,7 @@ import traceback
 
 from .capture_cvg25_pairs import COMPARISON_DESTINATION, DESTINATION, SEEDS
 from .cvg25_nbv import DEPTH_SIGMA_M, PIXEL_SIGMA_PX
-from .experiment import DEFAULT_RESULTS, GRID_METHODS, METHODS, ROOT, run
+from .experiment import DEFAULT_RESULTS, GRID_METHODS, METHODS, RGBD_METHODS, ROOT, run
 from .kinematics import MODEL_ID, URDF_SHA256
 from .vision import cv2
 
@@ -34,7 +34,7 @@ def save_config(path, config):
 
 
 LABELS = {"cvg25_grid": "CVG25 固定网格", "cvg25_nbv": "NBV + CVG25", "information": "信息增益（NBV）",
-          "diversity": "位姿多样性", "random": "随机选点", "custom": "我的选点策略"}
+          "crv2023": "CRV 2023", "diversity": "位姿多样性", "random": "随机选点", "custom": "我的选点策略"}
 
 
 def saved_dataset_id(root):
@@ -98,22 +98,46 @@ def round_dataset(root, seed, methods, budget):
     held = set(data.get("holdout_ids", ()))
     if len(ids) != len(set(ids)) or len(held) != 6 or {i for i in ids if i < 1000} != held:
         raise ValueError(f"图库视点编号或独立测试集不完整：{directory}")
-    if any(m in GRID_METHODS for m in methods) and {i for i in ids if 1000<=i<2000} != set(range(1000,1048)):
+    if any(m in RGBD_METHODS for m in methods) and {i for i in ids if 1000<=i<2000} != set(range(1000,1048)):
         raise ValueError("所选图库缺少完整的 CVG25 网格位置。")
-    if any(m not in GRID_METHODS for m in methods) and (
-            data.get("acquisition") != "method_comparison" or sum(i >= 2000 for i in ids) < budget):
+    if "crv2023" in methods and budget > 3 and not (
+            any(v.get("role") == "observation" for v in data["views"])
+            or ("crv2023" in data.get("methods", ()) and data.get("budget", 0) >= budget)):
+        raise ValueError("CRV 2023 回放需要含该方法实际采图记录的图库，请选取对应实验或重新采图。")
+    if any(m not in RGBD_METHODS for m in methods) and (
+            data.get("acquisition") != "method_comparison" or sum(2000 <= i < 3000 for i in ids) < budget):
         raise ValueError("所选图库缺少常规机械臂视点；请使用自动匹配图库，或用所选方法重新采图。")
     return directory
 
 
+def observation_bank(output, methods, budget, seeds):
+    """Find a completed live experiment that recorded the requested observation-driven run."""
+    roots = {output.resolve(), (DEFAULT_RESULTS / "paired").resolve()}
+    configs = sorted((p for root in roots for p in root.glob("*/run_config.json")),
+                     key=lambda p: p.parent.name, reverse=True)
+    for path in configs:
+        config = json.loads(path.read_text(encoding="utf-8-sig"))
+        recorded_budget = config.get("budget", 0)
+        # Shorter fixed-grid schedules use different initialization commands.
+        # A full 48-view grid has all frames for any shorter grid schedule.
+        short_replay = (set(methods) == {"crv2023"} or
+                        (recorded_budget == 48 and set(methods) <= set(RGBD_METHODS)))
+        if (config.get("status") == "completed" and config.get("backend") == "isaac-live"
+                and set(methods).issubset(config["methods"])
+                and (recorded_budget == budget or (recorded_budget > budget and short_replay))
+                and set(seeds or ()).issubset(config["seeds"]) and (path.parent / "captures").is_dir()):
+            return path.parent / "captures"
+    raise FileNotFoundError("未找到与所选动态视点方法匹配的实时实验。请重新采图或指定已有实验图库。")
+
+
 def experiment(args):
     methods = list(args.methods)
-    if len(methods) not in (1, 2) or len(set(methods)) != len(methods) or not set(methods) <= set(METHODS):
-        raise ValueError("请选择一个主方法，或两个不同的方法")
+    if not 1 <= len(methods) <= 3 or len(set(methods)) != len(methods) or not set(methods) <= set(METHODS):
+        raise ValueError("请选择一至三个不同的方法")
     budget = args.budget
     if not 1 <= budget <= 48:
         raise ValueError("每种方法的采图预算须为 1 到 48")
-    include_arm = any(m not in GRID_METHODS for m in methods)
+    include_arm = any(m not in RGBD_METHODS for m in methods)
     isaac = Path(os.environ.get("ISAAC_SIM_PATH", "D:/Isaac/Sim")).resolve()
     if args.backend == "isaac-live" and not (isaac / "python.bat").is_file():
         raise FileNotFoundError(f"找不到 Isaac Sim 的 python.bat，请检查 ISAAC_SIM_PATH：{isaac}")
@@ -121,7 +145,12 @@ def experiment(args):
         raise ValueError("指定已有采图目录时请选择回放模式")
     replay_root = None
     if args.backend == "replay":
-        replay_root = (args.captures or (COMPARISON_DESTINATION if include_arm else DESTINATION)).resolve()
+        if args.captures:
+            replay_root = args.captures.resolve()
+        elif "crv2023" in methods:
+            replay_root = observation_bank(args.output, methods, budget, getattr(args, "seeds", None))
+        else:
+            replay_root = (COMPARISON_DESTINATION if include_arm else DESTINATION).resolve()
     if getattr(args, "seeds", None) is None:
         seeds = (saved_dataset_id(replay_root) if replay_root is not None else SEEDS[0],)
     else:
@@ -138,7 +167,7 @@ def experiment(args):
                   capture_root=str(capture_root) if capture_root else None, seeds=seeds, methods=methods,
                   budget=budget, heldout_per_seed=6, model_id=MODEL_ID, urdf_sha256=URDF_SHA256,
                   sigma_pixel_px=PIXEL_SIGMA_PX, sigma_axial_depth_m=DEPTH_SIGMA_M,
-                  solvers={m:("CVG25 Nelder-Mead + SVD" if m in GRID_METHODS else "Park-Martin") for m in methods},
+                  solvers={m:("CVG25 Nelder-Mead + SVD" if m in RGBD_METHODS else "Park-Martin") for m in methods},
                   depth_scale_initial=1.0,
                   python=platform.python_version(), opencv=cv2.__version__, run_folders={},
                   source_sha256={}, manifests_sha256={})
@@ -148,7 +177,8 @@ def experiment(args):
         from .paired_report import generate_report
         import matplotlib.pyplot  # Check the desktop plotting runtime before starting Isaac.
         config["packages"] = {name:version(name) for name in ("numpy","scipy","matplotlib","Pillow")}
-        for name in ("paired_experiment","experiment","cvg25","cvg25_views","cvg25_nbv","vision","kinematics","capture_selected",
+        method_sources = ["crv2023"] if "crv2023" in methods else []
+        for name in ("paired_experiment","experiment","cvg25","cvg25_views","cvg25_nbv",*method_sources,"vision","kinematics","capture_selected",
                      "policies","model_geometry","isaac_scene","capture_cvg25_pairs","cvg25_gain_audit","paired_report"):
             config["source_sha256"][name] = sha256(Path(__file__).with_name(name+".py").read_bytes()).hexdigest()
         selected_live = args.backend == "isaac-live" and (set(methods) != set(GRID_METHODS) or budget < 48)

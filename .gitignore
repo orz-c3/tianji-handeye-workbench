@@ -18,3 +18,6 @@ __pycache__/
 !/benchmarks/tianji/cvg25_nbv48_trial/runs/**/curve.csv
 !/benchmarks/tianji/cvg25_nbv48_trial/runs/**/summary.json
 !/benchmarks/tianji/cvg25_nbv48_trial/live_smoke/**/summary.json
+!/benchmarks/tianji/crv2023_trial/实验报告.md
+!/benchmarks/tianji/crv2023_trial/48点精度曲线.png
+!/benchmarks/tianji/crv2023_trial/comparison.json
