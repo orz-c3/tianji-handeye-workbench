@@ -1,0 +1,863 @@
+{
+  "trial": "20261127_113559_939304",
+  "seeds": [
+    7,
+    19,
+    42,
+    71,
+    101,
+    137,
+    256,
+    401,
+    731,
+    2023
+  ],
+  "compared_solvers": [
+    "park",
+    "refined"
+  ],
+  "training_holdout_disjoint": true,
+  "matching_recorded_metrics": true,
+  "by_seed": {
+    "7": {
+      "usable_holdout_ids": [
+        4,
+        0,
+        28,
+        20,
+        30,
+        10
+      ],
+      "methods": {
+        "crv_board_pose": {
+          "12": {
+            "park": {
+              "translation_mm": 3.8986628111007517,
+              "rotation_deg": 0.24181458444450327,
+              "heldout_rmse_px": 1.035010030395021
+            },
+            "refined": {
+              "translation_mm": 0.13684943927115234,
+              "rotation_deg": 0.009806868017210866,
+              "heldout_rmse_px": 0.14671088440328092
+            },
+            "valid": 10,
+            "without_centre": 4,
+            "second_axis_rms_deg": 27.61224894807047
+          },
+          "24": {
+            "park": {
+              "translation_mm": 2.3175702627740087,
+              "rotation_deg": 0.1353101312489768,
+              "heldout_rmse_px": 0.693878731044123
+            },
+            "refined": {
+              "translation_mm": 0.03304189237352829,
+              "rotation_deg": 0.0053247305881555405,
+              "heldout_rmse_px": 0.1422664439446397
+            },
+            "valid": 20,
+            "without_centre": 11,
+            "second_axis_rms_deg": 27.224942534515638
+          }
+        },
+        "random": {
+          "12": {
+            "park": {
+              "translation_mm": 1.3092057688779946,
+              "rotation_deg": 0.10359334080032237,
+              "heldout_rmse_px": 0.3909524941626958
+            },
+            "refined": {
+              "translation_mm": 0.15071321128843476,
+              "rotation_deg": 0.016283558166288143,
+              "heldout_rmse_px": 0.14374994847255712
+            },
+            "valid": 12,
+            "without_centre": 6,
+            "second_axis_rms_deg": 15.351377442583127
+          },
+          "24": {
+            "park": {
+              "translation_mm": 0.32489140897104807,
+              "rotation_deg": 0.0841069352723905,
+              "heldout_rmse_px": 0.17316150767498334
+            },
+            "refined": {
+              "translation_mm": 0.12579986706884996,
+              "rotation_deg": 0.015951128828501582,
+              "heldout_rmse_px": 0.14322017246838506
+            },
+            "valid": 22,
+            "without_centre": 9,
+            "second_axis_rms_deg": 18.160975249123815
+          }
+        }
+      }
+    },
+    "19": {
+      "usable_holdout_ids": [
+        12,
+        4,
+        24,
+        10,
+        25
+      ],
+      "methods": {
+        "crv_board_pose": {
+          "12": {
+            "park": {
+              "translation_mm": 0.7469420358392075,
+              "rotation_deg": 0.05281294007755142,
+              "heldout_rmse_px": 0.2556500747780058
+            },
+            "refined": {
+              "translation_mm": 0.048380368887066705,
+              "rotation_deg": 0.011144761378676569,
+              "heldout_rmse_px": 0.1648112318310592
+            },
+            "valid": 7,
+            "without_centre": 5,
+            "second_axis_rms_deg": 17.027193224438474
+          },
+          "24": {
+            "park": {
+              "translation_mm": 1.1954663970827941,
+              "rotation_deg": 0.16628159988015653,
+              "heldout_rmse_px": 0.3166895351437219
+            },
+            "refined": {
+              "translation_mm": 0.03461435761700214,
+              "rotation_deg": 0.004201107376027836,
+              "heldout_rmse_px": 0.16596453005130732
+            },
+            "valid": 18,
+            "without_centre": 12,
+            "second_axis_rms_deg": 15.876717847717648
+          }
+        },
+        "random": {
+          "12": {
+            "park": {
+              "translation_mm": 1.4912036180878527,
+              "rotation_deg": 0.21495860229036345,
+              "heldout_rmse_px": 0.38499040027716375
+            },
+            "refined": {
+              "translation_mm": 0.061140353863009235,
+              "rotation_deg": 0.011931713349984427,
+              "heldout_rmse_px": 0.16768456281662755
+            },
+            "valid": 12,
+            "without_centre": 7,
+            "second_axis_rms_deg": 22.54035696422143
+          },
+          "24": {
+            "park": {
+              "translation_mm": 0.8832280988079385,
+              "rotation_deg": 0.18160594467483804,
+              "heldout_rmse_px": 0.3388667771273953
+            },
+            "refined": {
+              "translation_mm": 0.0521385684559232,
+              "rotation_deg": 0.0037322521356393814,
+              "heldout_rmse_px": 0.16325942256500317
+            },
+            "valid": 22,
+            "without_centre": 13,
+            "second_axis_rms_deg": 21.516530520862183
+          }
+        }
+      }
+    },
+    "42": {
+      "usable_holdout_ids": [
+        32,
+        7,
+        39,
+        18,
+        4
+      ],
+      "methods": {
+        "crv_board_pose": {
+          "12": {
+            "park": {
+              "translation_mm": 1.5045029095806306,
+              "rotation_deg": 0.1254714644744083,
+              "heldout_rmse_px": 0.5176874655432567
+            },
+            "refined": {
+              "translation_mm": 0.04099623073697874,
+              "rotation_deg": 0.0082183082256273,
+              "heldout_rmse_px": 0.12940583234619746
+            },
+            "valid": 9,
+            "without_centre": 5,
+            "second_axis_rms_deg": 22.92822361438682
+          },
+          "24": {
+            "park": {
+              "translation_mm": 1.5020363383996713,
+              "rotation_deg": 0.1173876368739614,
+              "heldout_rmse_px": 0.5287173886282736
+            },
+            "refined": {
+              "translation_mm": 0.06551109853748026,
+              "rotation_deg": 0.00945014270623995,
+              "heldout_rmse_px": 0.12840716950443892
+            },
+            "valid": 20,
+            "without_centre": 10,
+            "second_axis_rms_deg": 19.02922308705818
+          }
+        },
+        "random": {
+          "12": {
+            "park": {
+              "translation_mm": 0.2908520201308496,
+              "rotation_deg": 0.10953631011855054,
+              "heldout_rmse_px": 0.26364216640707333
+            },
+            "refined": {
+              "translation_mm": 0.03219223800438396,
+              "rotation_deg": 0.00681461245464995,
+              "heldout_rmse_px": 0.13070550620637028
+            },
+            "valid": 11,
+            "without_centre": 6,
+            "second_axis_rms_deg": 23.095290429222292
+          },
+          "24": {
+            "park": {
+              "translation_mm": 0.48893572968402804,
+              "rotation_deg": 0.1844497000777657,
+              "heldout_rmse_px": 0.25874740868989626
+            },
+            "refined": {
+              "translation_mm": 0.06125913137706995,
+              "rotation_deg": 0.007776880977949904,
+              "heldout_rmse_px": 0.128456798764751
+            },
+            "valid": 22,
+            "without_centre": 12,
+            "second_axis_rms_deg": 18.986365921064564
+          }
+        }
+      }
+    },
+    "71": {
+      "usable_holdout_ids": [
+        1,
+        4,
+        2,
+        21,
+        5
+      ],
+      "methods": {
+        "crv_board_pose": {
+          "12": {
+            "park": {
+              "translation_mm": 0.7855346554717172,
+              "rotation_deg": 0.10608617446675297,
+              "heldout_rmse_px": 0.630726764393755
+            },
+            "refined": {
+              "translation_mm": 0.08943694034650598,
+              "rotation_deg": 0.010474240277934697,
+              "heldout_rmse_px": 0.1628472410235916
+            },
+            "valid": 8,
+            "without_centre": 6,
+            "second_axis_rms_deg": 17.526992873654123
+          },
+          "24": {
+            "park": {
+              "translation_mm": 0.7638255892499706,
+              "rotation_deg": 0.1882429010153412,
+              "heldout_rmse_px": 0.7872723643499558
+            },
+            "refined": {
+              "translation_mm": 0.0705364230711244,
+              "rotation_deg": 0.008353484192056016,
+              "heldout_rmse_px": 0.15947973040753893
+            },
+            "valid": 17,
+            "without_centre": 13,
+            "second_axis_rms_deg": 13.891859455770229
+          }
+        },
+        "random": {
+          "12": {
+            "park": {
+              "translation_mm": 1.0479644080516475,
+              "rotation_deg": 0.14953082733366413,
+              "heldout_rmse_px": 0.8295774031504648
+            },
+            "refined": {
+              "translation_mm": 0.07712148683272317,
+              "rotation_deg": 0.00989775035494135,
+              "heldout_rmse_px": 0.16125848877089485
+            },
+            "valid": 8,
+            "without_centre": 6,
+            "second_axis_rms_deg": 12.149744467470923
+          },
+          "24": {
+            "park": {
+              "translation_mm": 1.9569316348882104,
+              "rotation_deg": 0.10479550932877159,
+              "heldout_rmse_px": 1.1132812906917784
+            },
+            "refined": {
+              "translation_mm": 0.07500280955315859,
+              "rotation_deg": 0.009325574334347693,
+              "heldout_rmse_px": 0.15932504326177843
+            },
+            "valid": 17,
+            "without_centre": 11,
+            "second_axis_rms_deg": 13.208106440547988
+          }
+        }
+      }
+    },
+    "101": {
+      "usable_holdout_ids": [
+        29,
+        7,
+        36,
+        37,
+        26,
+        2
+      ],
+      "methods": {
+        "crv_board_pose": {
+          "12": {
+            "park": {
+              "translation_mm": 1.7102193177034741,
+              "rotation_deg": 0.0888576005370252,
+              "heldout_rmse_px": 0.6228144907182579
+            },
+            "refined": {
+              "translation_mm": 0.05025852294637241,
+              "rotation_deg": 0.0056326992773303945,
+              "heldout_rmse_px": 0.15118616957034908
+            },
+            "valid": 8,
+            "without_centre": 3,
+            "second_axis_rms_deg": 25.079652307308294
+          },
+          "24": {
+            "park": {
+              "translation_mm": 1.507152591525211,
+              "rotation_deg": 0.08157692788046675,
+              "heldout_rmse_px": 0.5596004553814191
+            },
+            "refined": {
+              "translation_mm": 0.05459534261321299,
+              "rotation_deg": 0.005507114809569636,
+              "heldout_rmse_px": 0.15041151799990682
+            },
+            "valid": 20,
+            "without_centre": 11,
+            "second_axis_rms_deg": 20.50233371356164
+          }
+        },
+        "random": {
+          "12": {
+            "park": {
+              "translation_mm": 4.1226256299659365,
+              "rotation_deg": 0.23232652659003813,
+              "heldout_rmse_px": 0.9601563818402578
+            },
+            "refined": {
+              "translation_mm": 0.15847841813328073,
+              "rotation_deg": 0.018635747430864987,
+              "heldout_rmse_px": 0.1524146642871897
+            },
+            "valid": 12,
+            "without_centre": 8,
+            "second_axis_rms_deg": 13.70242407265721
+          },
+          "24": {
+            "park": {
+              "translation_mm": 2.099715689142876,
+              "rotation_deg": 0.14778700361369398,
+              "heldout_rmse_px": 0.6606729128959006
+            },
+            "refined": {
+              "translation_mm": 0.06701167946694372,
+              "rotation_deg": 0.006652109854681743,
+              "heldout_rmse_px": 0.15037271851830875
+            },
+            "valid": 21,
+            "without_centre": 12,
+            "second_axis_rms_deg": 17.89748244017951
+          }
+        }
+      }
+    },
+    "137": {
+      "usable_holdout_ids": [
+        2,
+        32,
+        14,
+        15
+      ],
+      "methods": {
+        "crv_board_pose": {
+          "12": {
+            "park": {
+              "translation_mm": 1.2658261006324594,
+              "rotation_deg": 0.33181928346799283,
+              "heldout_rmse_px": 0.35079416713683553
+            },
+            "refined": {
+              "translation_mm": 0.04311127158395248,
+              "rotation_deg": 0.005376967735541939,
+              "heldout_rmse_px": 0.1530756940382378
+            },
+            "valid": 10,
+            "without_centre": 7,
+            "second_axis_rms_deg": 18.681622168691
+          },
+          "24": {
+            "park": {
+              "translation_mm": 1.1413208847872165,
+              "rotation_deg": 0.13944461947140502,
+              "heldout_rmse_px": 0.2764767134175979
+            },
+            "refined": {
+              "translation_mm": 0.06492033968818368,
+              "rotation_deg": 0.010107174952415227,
+              "heldout_rmse_px": 0.15382548227758996
+            },
+            "valid": 20,
+            "without_centre": 10,
+            "second_axis_rms_deg": 16.636801672186635
+          }
+        },
+        "random": {
+          "12": {
+            "park": {
+              "translation_mm": 4.104595331691265,
+              "rotation_deg": 0.2653478575405103,
+              "heldout_rmse_px": 0.8457862706103647
+            },
+            "refined": {
+              "translation_mm": 0.11194340751737028,
+              "rotation_deg": 0.00987159149894672,
+              "heldout_rmse_px": 0.15497483326031286
+            },
+            "valid": 11,
+            "without_centre": 6,
+            "second_axis_rms_deg": 18.58584949883007
+          },
+          "24": {
+            "park": {
+              "translation_mm": 1.800724113723178,
+              "rotation_deg": 0.1944316347151271,
+              "heldout_rmse_px": 0.39863779307951663
+            },
+            "refined": {
+              "translation_mm": 0.06755990060392643,
+              "rotation_deg": 0.007198735569398733,
+              "heldout_rmse_px": 0.15321698856299942
+            },
+            "valid": 21,
+            "without_centre": 11,
+            "second_axis_rms_deg": 17.777794375650924
+          }
+        }
+      }
+    },
+    "256": {
+      "usable_holdout_ids": [
+        15,
+        32,
+        8,
+        25,
+        3
+      ],
+      "methods": {
+        "crv_board_pose": {
+          "12": {
+            "park": {
+              "translation_mm": 3.2500010748457813,
+              "rotation_deg": 0.07716293364632582,
+              "heldout_rmse_px": 0.511818084864416
+            },
+            "refined": {
+              "translation_mm": 0.031183381533137943,
+              "rotation_deg": 0.003124672979331867,
+              "heldout_rmse_px": 0.15350536069887197
+            },
+            "valid": 7,
+            "without_centre": 2,
+            "second_axis_rms_deg": 24.4005405527194
+          },
+          "24": {
+            "park": {
+              "translation_mm": 1.900509917005683,
+              "rotation_deg": 0.13121360366417406,
+              "heldout_rmse_px": 0.4020237329628366
+            },
+            "refined": {
+              "translation_mm": 0.04057939034603707,
+              "rotation_deg": 0.005606711580648015,
+              "heldout_rmse_px": 0.1533973401082896
+            },
+            "valid": 17,
+            "without_centre": 9,
+            "second_axis_rms_deg": 21.586947867636646
+          }
+        },
+        "random": {
+          "12": {
+            "park": {
+              "translation_mm": 0.9457033820757988,
+              "rotation_deg": 0.1450872118012752,
+              "heldout_rmse_px": 0.23573135787509586
+            },
+            "refined": {
+              "translation_mm": 0.1163196694437944,
+              "rotation_deg": 0.010691150657723431,
+              "heldout_rmse_px": 0.15468670330457585
+            },
+            "valid": 10,
+            "without_centre": 5,
+            "second_axis_rms_deg": 18.238480757614713
+          },
+          "24": {
+            "park": {
+              "translation_mm": 0.6523354407084115,
+              "rotation_deg": 0.028171652780224127,
+              "heldout_rmse_px": 0.21230111610601435
+            },
+            "refined": {
+              "translation_mm": 0.07586527286335627,
+              "rotation_deg": 0.006849937969628229,
+              "heldout_rmse_px": 0.1537530240979216
+            },
+            "valid": 20,
+            "without_centre": 9,
+            "second_axis_rms_deg": 17.030553760449898
+          }
+        }
+      }
+    },
+    "401": {
+      "usable_holdout_ids": [
+        10,
+        31,
+        25,
+        8,
+        33
+      ],
+      "methods": {
+        "crv_board_pose": {
+          "12": {
+            "park": {
+              "translation_mm": 0.6919110242426606,
+              "rotation_deg": 0.08333098362098165,
+              "heldout_rmse_px": 0.24615468052951242
+            },
+            "refined": {
+              "translation_mm": 0.07555838133719962,
+              "rotation_deg": 0.0034464677465364064,
+              "heldout_rmse_px": 0.16169579731211248
+            },
+            "valid": 9,
+            "without_centre": 4,
+            "second_axis_rms_deg": 21.5668991976464
+          },
+          "24": {
+            "park": {
+              "translation_mm": 0.6795346814160172,
+              "rotation_deg": 0.08095287216168381,
+              "heldout_rmse_px": 0.31476063804569876
+            },
+            "refined": {
+              "translation_mm": 0.08218894920827242,
+              "rotation_deg": 0.003261977832516055,
+              "heldout_rmse_px": 0.1644700883491025
+            },
+            "valid": 21,
+            "without_centre": 11,
+            "second_axis_rms_deg": 19.856791203728744
+          }
+        },
+        "random": {
+          "12": {
+            "park": {
+              "translation_mm": 0.8348410508912792,
+              "rotation_deg": 0.15512927536984072,
+              "heldout_rmse_px": 0.2817652529449054
+            },
+            "refined": {
+              "translation_mm": 0.12211338439393606,
+              "rotation_deg": 0.009759275898591702,
+              "heldout_rmse_px": 0.17023764628597168
+            },
+            "valid": 12,
+            "without_centre": 7,
+            "second_axis_rms_deg": 18.117696809416152
+          },
+          "24": {
+            "park": {
+              "translation_mm": 0.9243366919329611,
+              "rotation_deg": 0.20144917360784648,
+              "heldout_rmse_px": 0.22913551126341827
+            },
+            "refined": {
+              "translation_mm": 0.10905207393323216,
+              "rotation_deg": 0.007900691425583733,
+              "heldout_rmse_px": 0.1662667787591293
+            },
+            "valid": 23,
+            "without_centre": 14,
+            "second_axis_rms_deg": 19.371212766799758
+          }
+        }
+      }
+    },
+    "731": {
+      "usable_holdout_ids": [
+        19,
+        17,
+        6,
+        39,
+        7,
+        31
+      ],
+      "methods": {
+        "crv_board_pose": {
+          "12": {
+            "park": {
+              "translation_mm": 2.772032537481527,
+              "rotation_deg": 0.20363357192734952,
+              "heldout_rmse_px": 1.2993678607614274
+            },
+            "refined": {
+              "translation_mm": 0.04701548663629773,
+              "rotation_deg": 0.006849489313424025,
+              "heldout_rmse_px": 0.15131384633392783
+            },
+            "valid": 8,
+            "without_centre": 3,
+            "second_axis_rms_deg": 12.868528818107663
+          },
+          "24": {
+            "park": {
+              "translation_mm": 0.8479622397615297,
+              "rotation_deg": 0.08150699900574149,
+              "heldout_rmse_px": 0.41387623782793026
+            },
+            "refined": {
+              "translation_mm": 0.0200174003021359,
+              "rotation_deg": 0.004387300286755463,
+              "heldout_rmse_px": 0.15059435620353342
+            },
+            "valid": 18,
+            "without_centre": 7,
+            "second_axis_rms_deg": 13.440068453348943
+          }
+        },
+        "random": {
+          "12": {
+            "park": {
+              "translation_mm": 1.0099494437787049,
+              "rotation_deg": 0.17456190405187463,
+              "heldout_rmse_px": 0.40404126040616134
+            },
+            "refined": {
+              "translation_mm": 0.09841365258082335,
+              "rotation_deg": 0.016193470313251985,
+              "heldout_rmse_px": 0.1572563086356805
+            },
+            "valid": 11,
+            "without_centre": 3,
+            "second_axis_rms_deg": 11.965256261033147
+          },
+          "24": {
+            "park": {
+              "translation_mm": 1.4509407651812478,
+              "rotation_deg": 0.1580481214919738,
+              "heldout_rmse_px": 0.4934991212513105
+            },
+            "refined": {
+              "translation_mm": 0.05926424850033238,
+              "rotation_deg": 0.00890379541957371,
+              "heldout_rmse_px": 0.15230485054490622
+            },
+            "valid": 21,
+            "without_centre": 9,
+            "second_axis_rms_deg": 11.316490399082289
+          }
+        }
+      }
+    },
+    "2023": {
+      "usable_holdout_ids": [
+        1,
+        22,
+        18,
+        37,
+        33
+      ],
+      "methods": {
+        "crv_board_pose": {
+          "12": {
+            "park": {
+              "translation_mm": 1.9461684992253527,
+              "rotation_deg": 0.2581372913198771,
+              "heldout_rmse_px": 0.43481260421710305
+            },
+            "refined": {
+              "translation_mm": 0.019318397752128513,
+              "rotation_deg": 0.00531251731293109,
+              "heldout_rmse_px": 0.14723834266699987
+            },
+            "valid": 11,
+            "without_centre": 5,
+            "second_axis_rms_deg": 18.177159250636443
+          },
+          "24": {
+            "park": {
+              "translation_mm": 1.5367653294403674,
+              "rotation_deg": 0.16786600071395344,
+              "heldout_rmse_px": 0.28819147839688913
+            },
+            "refined": {
+              "translation_mm": 0.033968493475407556,
+              "rotation_deg": 0.004717351504471002,
+              "heldout_rmse_px": 0.1461598059003023
+            },
+            "valid": 18,
+            "without_centre": 9,
+            "second_axis_rms_deg": 16.955458248485538
+          }
+        },
+        "random": {
+          "12": {
+            "park": {
+              "translation_mm": 1.6911676018910209,
+              "rotation_deg": 0.04668512847517121,
+              "heldout_rmse_px": 0.7887033979448257
+            },
+            "refined": {
+              "translation_mm": 0.07913421362598932,
+              "rotation_deg": 0.012002669266753349,
+              "heldout_rmse_px": 0.14869433524570452
+            },
+            "valid": 11,
+            "without_centre": 6,
+            "second_axis_rms_deg": 15.76404541693051
+          },
+          "24": {
+            "park": {
+              "translation_mm": 0.7374828649997711,
+              "rotation_deg": 0.03126703482291103,
+              "heldout_rmse_px": 0.23994270991805777
+            },
+            "refined": {
+              "translation_mm": 0.045181836559831504,
+              "rotation_deg": 0.002886030998588179,
+              "heldout_rmse_px": 0.14663537109176414
+            },
+            "valid": 23,
+            "without_centre": 10,
+            "second_axis_rms_deg": 15.242921304417724
+          }
+        }
+      }
+    }
+  },
+  "aggregate": {
+    "12": {
+      "crv_board_pose": {
+        "park": {
+          "translation_mm": 1.8571800966123562,
+          "rotation_deg": 0.1569126827982768,
+          "heldout_rmse_px": 0.5904836223337591
+        },
+        "refined": {
+          "translation_mm": 0.05821084210307925,
+          "rotation_deg": 0.006938699226454516,
+          "heldout_rmse_px": 0.15217904002246282
+        },
+        "valid_sum": 87,
+        "without_centre_sum": 44,
+        "second_axis_rms_deg_range": [
+          12.868528818107663,
+          27.61224894807047
+        ]
+      },
+      "random": {
+        "park": {
+          "translation_mm": 1.6848108255442351,
+          "rotation_deg": 0.15967569843716106,
+          "heldout_rmse_px": 0.5385346385619008
+        },
+        "refined": {
+          "translation_mm": 0.10075700356837451,
+          "rotation_deg": 0.012208153939199603,
+          "heldout_rmse_px": 0.15416629972858847
+        },
+        "valid_sum": 110,
+        "without_centre_sum": 60,
+        "second_axis_rms_deg_range": [
+          11.965256261033147,
+          23.095290429222292
+        ]
+      },
+      "refined_crv_lower_seeds": {
+        "translation_mm": 8,
+        "rotation_deg": 8,
+        "heldout_rmse_px": 8
+      }
+    },
+    "24": {
+      "crv_board_pose": {
+        "park": {
+          "translation_mm": 1.339214423144247,
+          "rotation_deg": 0.12897832919158606,
+          "heldout_rmse_px": 0.45814872751984465
+        },
+        "refined": {
+          "translation_mm": 0.04999736872323847,
+          "rotation_deg": 0.006091709582885474,
+          "heldout_rmse_px": 0.15149764647466496
+        },
+        "valid_sum": 189,
+        "without_centre_sum": 103,
+        "second_axis_rms_deg_range": [
+          13.440068453348943,
+          27.224942534515638
+        ]
+      },
+      "random": {
+        "park": {
+          "translation_mm": 1.131952243803967,
+          "rotation_deg": 0.13161127103855422,
+          "heldout_rmse_px": 0.41182461486982713
+        },
+        "refined": {
+          "translation_mm": 0.07381353883826243,
+          "rotation_deg": 0.0077177137513892895,
+          "heldout_rmse_px": 0.1516811168634947
+        },
+        "valid_sum": 212,
+        "without_centre_sum": 110,
+        "second_axis_rms_deg_range": [
+          11.316490399082289,
+          21.516530520862183
+        ]
+      },
+      "refined_crv_lower_seeds": {
+        "translation_mm": 9,
+        "rotation_deg": 6,
+        "heldout_rmse_px": 6
+      }
+    }
+  }
+}

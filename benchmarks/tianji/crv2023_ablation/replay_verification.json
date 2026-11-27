@@ -1,0 +1,96 @@
+{
+  "trial": "20261127_094956_001707",
+  "replay": "20261127_095700_047864",
+  "decisions_reproduced": 768,
+  "max_replay_curve_difference": {
+    "translation_mm": 3.413519467088122e-13,
+    "rotation_deg": 9.507651957396668e-10,
+    "heldout_rmse_px": 3.273492588107274e-13
+  },
+  "rounds": {
+    "151": {
+      "rendered": 124,
+      "methods": {
+        "crv2023": {
+          "valid": 38,
+          "continuous_winners": 0
+        },
+        "crv2023_quality": {
+          "valid": 46,
+          "continuous_winners": 0
+        },
+        "crv2023_anneal": {
+          "valid": 34,
+          "continuous_winners": 27
+        },
+        "crv2023_quality_anneal": {
+          "valid": 45,
+          "continuous_winners": 27
+        }
+      }
+    },
+    "241": {
+      "rendered": 132,
+      "methods": {
+        "crv2023": {
+          "valid": 40,
+          "continuous_winners": 0
+        },
+        "crv2023_quality": {
+          "valid": 41,
+          "continuous_winners": 0
+        },
+        "crv2023_anneal": {
+          "valid": 32,
+          "continuous_winners": 32
+        },
+        "crv2023_quality_anneal": {
+          "valid": 40,
+          "continuous_winners": 30
+        }
+      }
+    },
+    "389": {
+      "rendered": 123,
+      "methods": {
+        "crv2023": {
+          "valid": 28,
+          "continuous_winners": 0
+        },
+        "crv2023_quality": {
+          "valid": 31,
+          "continuous_winners": 0
+        },
+        "crv2023_anneal": {
+          "valid": 31,
+          "continuous_winners": 26
+        },
+        "crv2023_quality_anneal": {
+          "valid": 39,
+          "continuous_winners": 28
+        }
+      }
+    },
+    "503": {
+      "rendered": 125,
+      "methods": {
+        "crv2023": {
+          "valid": 34,
+          "continuous_winners": 0
+        },
+        "crv2023_quality": {
+          "valid": 39,
+          "continuous_winners": 0
+        },
+        "crv2023_anneal": {
+          "valid": 30,
+          "continuous_winners": 25
+        },
+        "crv2023_quality_anneal": {
+          "valid": 46,
+          "continuous_winners": 30
+        }
+      }
+    }
+  }
+}

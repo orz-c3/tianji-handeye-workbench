@@ -1,0 +1,79 @@
+{
+  "features": [
+    "visible_corner_fraction",
+    "log_projected_marker_short_axis",
+    "cos_view_incidence",
+    "centre_radius_normalized"
+  ],
+  "mean": [
+    0.9834652752788766,
+    2.872763572007115,
+    0.9059694105445354,
+    0.44090450250938373
+  ],
+  "scale": [
+    0.04829462316140277,
+    0.3408882212696648,
+    0.09552975763842318,
+    0.26502683102311086
+  ],
+  "valid_coefficients": [
+    4.7865797719519385,
+    -0.5066440355124776,
+    5.299821502372892,
+    -0.8032675688286808,
+    -0.2566893541553164
+  ],
+  "fraction_coefficients": [
+    1.059474446937856,
+    0.18270110423177854,
+    2.0675480327841025,
+    0.05740271806220407,
+    -0.2950336046787381
+  ],
+  "training_seeds": [
+    7,
+    19,
+    42,
+    71,
+    101,
+    137,
+    151,
+    241,
+    256
+  ],
+  "validation_seeds": [
+    389,
+    401,
+    503,
+    731,
+    2023
+  ],
+  "sources": [
+    "datasets/tianji_method_comparison",
+    "results/tianji/paired/20261126_180721_016274/captures",
+    "results/tianji/paired/20261127_094956_001707/captures"
+  ],
+  "historical_camera_board_fit": "results/tianji/paired/20261126_175700_490304/runs/seed_7/20261126_175733_633471_cvg25_grid/summary.json",
+  "training_rgb_images": 1588,
+  "training_pnp_valid": 1257,
+  "opencv_pnp": "IPPE + refineLM; at least six non-collinear corners",
+  "independent_seed_validation": {
+    "pnp_probability": {
+      "held_images": 812,
+      "actual_mean": 0.8349753694581281,
+      "training_mean": 0.7915617128463476,
+      "validation_mse": 0.016999914647788,
+      "constant_mse": 0.13967624743679619,
+      "used_training_mean": false
+    },
+    "corner_fraction_when_valid": {
+      "held_images": 678,
+      "actual_mean": 0.7648135504495133,
+      "training_mean": 0.8014198768453077,
+      "validation_mse": 0.01145011840117814,
+      "constant_mse": 0.06095916619208274,
+      "used_training_mean": false
+    }
+  }
+}

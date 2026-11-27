@@ -7,7 +7,9 @@ from pathlib import Path
 
 import numpy as np
 
-from .experiment import CameraSource, METHODS, RGBD_METHODS, run, save_image, write_json
+from .experiment import (BOARD_POSE_VARIANTS, CameraSource, CRV_METHODS, METHODS, RGBD_METHODS,
+                         run, save_image, write_json)
+from .dvqf import DVQF_FIRST_ID
 from .isaac_scene import IsaacCamera
 from .kinematics import BASE_LINK, MODEL_ID, TCP_LINK, URDF_SHA256
 from .model_geometry import APPEARANCE_PATH
@@ -28,17 +30,19 @@ class RoundCamera:
         self.rows = {}
         self.methods = methods
         self.budget = budget
-        # Build exactly the command catalogue used by experiment.run. Only arm methods
-        # need the variable-orientation candidate generator.
-        for grid in dict.fromkeys(method in RGBD_METHODS or method == "dvqf" for method in methods):
-            layout = CameraSource("pinhole", directory, seed, grid=grid, comparison=True, depth=True)
+        layouts = dict.fromkeys("board_variant" if method in BOARD_POSE_VARIANTS else
+                                "grid" if method in RGBD_METHODS or method == "dvqf" else "arm"
+                                for method in methods)
+        for role in layouts:
+            layout = CameraSource("pinhole", directory, seed, grid=role == "grid",
+                                  board_variant=role == "board_variant", comparison=True, depth=True)
             self.holdouts = layout.fixed_test_ids
             self.reference = layout.base_reference
             for view in (*layout.views, *layout.grid_views):
                 if view.id in self.rows:
                     continue
-                role = "holdout" if view.id in self.holdouts else ("grid" if grid else "arm")
-                self.rows[view.id] = dict(id=view.id, role=role, q=view.q.tolist(),
+                self.rows[view.id] = dict(id=view.id, role="holdout" if view.id in self.holdouts else role,
+                                          q=view.q.tolist(),
                                           T_base_gripper=view.T_base_gripper.tolist())
         self.ids_by_q = {tuple(row["q"]): i for i, row in self.rows.items()}
         if len(self.ids_by_q) != len(self.rows):
@@ -68,8 +72,18 @@ class RoundCamera:
                 and np.allclose(view.T_base_gripper, row["T_base_gripper"], rtol=0, atol=1e-9)):
             raise ValueError(f"Command for view {view.id} differs from its registered pose")
 
+    def register_annealed_view(self, view, method):
+        if method not in self.methods or self.ids_by_q.get(tuple(view.q)) in self.holdouts:
+            raise ValueError(f"Invalid annealed command for {method}: {view.id}")
+        if view.id in self.rows:
+            self._check_view(view)
+            return
+        self.rows[view.id] = dict(id=view.id, role="annealed", method=method,
+                                  q=view.q.tolist(), T_base_gripper=view.T_base_gripper.tolist())
+        self.ids_by_q.setdefault(tuple(view.q), view.id)
+
     def acquire_view(self, view):
-        if view.id >= 10000 and "dvqf" in self.methods and view.id not in self.rows:
+        if DVQF_FIRST_ID <= view.id < DVQF_FIRST_ID + self.budget and "dvqf" in self.methods and view.id not in self.rows:
             if self.ids_by_q.get(tuple(view.q)) in self.holdouts:
                 raise ValueError(f"DVQF command {view.id} duplicates a held-out command")
             self.rows[view.id] = dict(id=view.id, role="dvqf", q=view.q.tolist(),
@@ -108,8 +122,14 @@ class RoundCamera:
 
     def finish(self, folders):
         expected = set(self.holdouts)
+        selected_by_method = {}
+        board_model_hashes = set()
         for folder in folders:
             actions = json.loads((folder / "actions.json").read_text(encoding="utf-8"))
+            summary = json.loads((folder / "summary.json").read_text(encoding="utf-8"))
+            selected_by_method[summary["method"]] = [a["id"] for a in actions]
+            if summary.get("board_quality_model_sha256"):
+                board_model_hashes.add(summary["board_quality_model_sha256"])
             ids = {a["id"] for a in actions}
             if len(ids) != len(actions) or len(ids) != self.budget or ids.intersection(self.holdouts):
                 raise ValueError(f"Unexpected acquisition sequence in {folder}")
@@ -122,6 +142,7 @@ class RoundCamera:
         write_json(self.directory / "truth.json", dict(T_gripper_camera=x.tolist(), T_base_board=board.tolist()))
         manifest = dict(source="isaac-rtx", acquisition="method_comparison", partial_bank=True,
                         methods=self.methods, budget=self.budget, seed=self.seed, model_id=MODEL_ID,
+                        method_execution_order=list(selected_by_method), selected_by_method=selected_by_method,
                         urdf_sha256=URDF_SHA256, base_frame=BASE_LINK, gripper_frame=TCP_LINK,
                         appearance=APPEARANCE_PATH.name,
                         appearance_urdf_sha256=sha256(APPEARANCE_PATH.read_bytes()).hexdigest(),
@@ -129,6 +150,10 @@ class RoundCamera:
                         depth_unit="m", reference_point_base=self.reference.tolist(), holdout_ids=self.holdouts,
                         started_utc=self.started, finished_utc=datetime.now(timezone.utc).isoformat(),
                         capture_order=self.capture_order, views=[self.rows[i] for i in sorted(self.rows)])
+        if board_model_hashes:
+            if len(board_model_hashes) != 1:
+                raise ValueError("Board quality model changed during the comparison")
+            manifest["board_quality_model_sha256"] = board_model_hashes.pop()
         pending = self.directory / "manifest.pending"
         write_json(pending, manifest)
         pending.replace(self.directory / "manifest.json")
@@ -143,15 +168,19 @@ def main():
     args = parser.parse_args()
     if len(set(args.seeds)) != len(args.seeds) or min(args.seeds) < 0:
         parser.error("Use unique, non-negative seeds")
-    if len(args.methods) > 3 or len(set(args.methods)) != len(args.methods) or not 1 <= args.budget <= 48:
-        parser.error("Select one to three distinct methods and a budget between 1 and 48")
+    if len(args.methods) > 4 or len(set(args.methods)) != len(args.methods) or not 1 <= args.budget <= 48:
+        parser.error("Select one to four distinct methods and a budget between 1 and 48")
     trial = args.trial.resolve()
     with IsaacCamera(headless=True, depth=True) as sensor:
-        for seed in args.seeds:
+        for round_index, seed in enumerate(args.seeds):
             directory = trial / "captures" / f"seed_{seed}"
             camera = RoundCamera(sensor, directory, seed, args.methods, args.budget)
             folders = []
-            for method in args.methods:
+            order = args.methods
+            if set(order) == set(CRV_METHODS):
+                offset = round_index % len(order)
+                order = order[offset:] + order[:offset]
+            for method in order:
                 print(f"LIVE_METHOD {seed} {method}", flush=True)
                 options = argparse.Namespace(method=method, backend="isaac-live", budget=args.budget, seed=seed,
                                              comparison=True, dataset=None, scene_seed=seed,

@@ -11,11 +11,12 @@ import numpy as np
 from scipy.stats import spearmanr
 
 
-from .experiment import DEFAULT_GRID_METHODS, GRID_METHODS
+from .experiment import BOARD_POSE_VARIANTS, CRV_METHODS, DEFAULT_GRID_METHODS, GRID_METHODS
+from .method_labels import CRV_LABELS
 LABELS = {
     "cvg25_grid": "CVG25 固定网格",
     "cvg25_nbv": "信息增益 NBV + CVG25",
-    "crv2023": "CRV 2023",
+    **CRV_LABELS,
     "dvqf": "DVQF 板系多朝向",
     "cvg25_dvqf": "DVQF 评分 + CVG25",
     "information": "信息增益 NBV + Park–Martin",
@@ -27,7 +28,7 @@ METRICS = ("translation_mm", "rotation_deg", "heldout_rmse_px")
 AXIS_LABELS = ("平移误差（mm）", "旋转误差（°）", "留出图重投影 RMSE（px）")
 AUDIT_IMAGE = "候选增益检验.png"
 REPORT = "实验报告.html"
-COLORS = ("#566d82", "#00766b", "#b45424")
+COLORS = ("#566d82", "#00766b", "#b45424", "#7d4896")
 
 
 def load(path):
@@ -106,12 +107,13 @@ def summarize(trial, config=None):
     if seeds is None:
         seeds = sorted(int(d.name.removeprefix("seed_")) for d in (trial / "runs").glob("seed_*") if d.is_dir())
     budget = config.get("budget")
-    if not 1 <= len(methods) <= 3 or len(set(methods)) != len(methods) or any(m not in LABELS for m in methods):
-        raise ValueError("报告需要一至三种不同的实验方法")
+    if not 1 <= len(methods) <= 4 or len(set(methods)) != len(methods) or any(m not in LABELS for m in methods):
+        raise ValueError("报告需要一至四种不同的实验方法")
     if not seeds or len(set(seeds)) != len(seeds):
         raise ValueError("报告需要至少一组结果，每组记录只能出现一次")
 
     pairs, all_curves = [], []
+    planning_times = {m: [] for m in methods}
     for seed in seeds:
         directory = trial / "runs" / f"seed_{seed}"
         runs = {m: read_run(directory, m) for m in methods}
@@ -139,7 +141,8 @@ def summarize(trial, config=None):
                         pair["terminal_max_abs_X"] = terminal_diff
         curves = np.stack([run[1] for run in runs.values()])
         usable = np.isfinite(curves).all(axis=(0, 2))
-        for method, (summary, values, _, folder) in runs.items():
+        bootstrap = None
+        for method, (summary, values, rows, folder) in runs.items():
             hit = (values[:, 0] <= .5) & (values[:, 1] <= .05)
             stable = np.logical_and.accumulate(hit[::-1])[::-1]
             pair[method] = dict(successes=summary["successes"], final={k: summary[k] for k in METRICS},
@@ -147,6 +150,19 @@ def summarize(trial, config=None):
                                 stable_0_5mm_0_05deg=first_hit(stable), run_folder=folder.relative_to(trial).as_posix(),
                                 mean_error_over_common_steps={k: float(values[usable, j].mean()) if usable.any() else None
                                                               for j, k in enumerate(METRICS)})
+            if method in CRV_METHODS:
+                initial = [(r["view_id"], r["success"], r["fit_updated"]) for r in rows
+                           if r["selection_phase"] == "geometric_bootstrap"]
+                if bootstrap is not None and initial != bootstrap:
+                    raise ValueError(f"同轮 CRV 方法的初始化观测不一致 {directory}")
+                bootstrap = initial
+            if method in (*CRV_METHODS, *BOARD_POSE_VARIANTS):
+                active = [r for r in rows if "bootstrap" not in r["selection_phase"]]
+                times = [float(r["planning_ms"]) for r in active if r.get("planning_ms")]
+                planning_times[method].extend(times)
+                pair[method].update(active_attempts=len(active), active_successes=sum(
+                    r["success"] == "True" for r in active), active_planning_ms=stats(times),
+                    pool_setup_ms=summary.get("pool_setup_ms"))
         pairs.append(pair)
         all_curves.append(curves)
     data = np.stack(all_curves)
@@ -168,6 +184,15 @@ def summarize(trial, config=None):
     result = dict(methods=methods, budget=budget, seeds=seeds, checkpoints=checkpoints, pairs=pairs,
                   mean_error_over_common_steps={m: {k: float(means[:, i, j].mean()) if len(means) else None
                                                 for j, k in enumerate(METRICS)} for i, m in enumerate(methods)})
+    for m in methods:
+        if m in (*CRV_METHODS, *BOARD_POSE_VARIANTS):
+            entries = [p[m] for p in pairs]
+            result.setdefault("acquisition", {})[m] = dict(
+                successes=sum(entry["successes"] for entry in entries), attempts=budget * len(entries),
+                active_attempts=sum(entry["active_attempts"] for entry in entries),
+                active_successes=sum(entry["active_successes"] for entry in entries),
+                active_planning_ms=stats(planning_times[m]),
+                pool_setup_ms=stats([entry["pool_setup_ms"] for entry in entries if entry["pool_setup_ms"] is not None]))
     if len(methods) == 2:
         result["seeds_with_lower_mean_path_error"] = dict(zip(METRICS, (means[:, 1] < means[:, 0]).sum(axis=0).tolist()))
     for key in ("first_0_5mm_0_05deg", "stable_0_5mm_0_05deg"):
@@ -211,7 +236,7 @@ def plot(trial, data, result, audit=None):
             color = COLORS[j]
             if len(data) > 1:
                 ax.fill_between(steps, lower, upper, color=color, alpha=.13, linewidth=0)
-            ax.plot(steps, avg, label=LABELS[method], color=color, lw=2, ls=("--", "-", "-.")[j] if len(methods) > 1 else "-",
+            ax.plot(steps, avg, label=LABELS[method], color=color, lw=2, ls=("--", "-", "-.", ":")[j] if len(methods) > 1 else "-",
                     marker="o", markersize=2.5)
         samples = data[:, :, :, k]
         finite = samples[np.isfinite(samples)]
@@ -289,9 +314,9 @@ def _write_report(trial, result, audit, config):
     names = [LABELS[m] for m in methods]
     source = {"isaac-live": "Isaac 重新采集", "replay": "回放已有图库", "pinhole": "快速针孔仿真"}.get(
         config.get("backend"), "历史实验记录")
-    comparison_type = {1: "单方法", 2: "配对", 3: "三方法配对"}[len(methods)]
+    comparison_type = {1: "单方法", 2: "配对", 3: "三方法配对", 4: "四方法配对"}[len(methods)]
     title = f"{budget} 点手眼标定{comparison_type}实验报告"
-    roles = ["主方法", "副方法", "第三方法"]
+    roles = ["主方法", "副方法", "第三方法", "第四方法"]
     labels = "　·　".join(f"{role}　{name}" for role, name in zip(roles, names))
     picture = curve_name(budget)
     summary_rows = []
@@ -316,6 +341,20 @@ def _write_report(trial, result, audit, config):
         accuracy_rows.append([name, *hits])
     summary_table = _table(["方法", "有效采图", *AXIS_LABELS], summary_rows)
     accuracy_table = _table(["方法", "首次达标", "从此持续达标"], accuracy_rows)
+    planning_section = ""
+    if result.get("acquisition"):
+        planning_rows = []
+        for m, entry in result["acquisition"].items():
+            durations = entry["active_planning_ms"]
+            planning_rows.append([LABELS[m], f"{entry['successes']}/{entry['attempts']}",
+                                  f"{entry['active_successes']}/{entry['active_attempts']}",
+                                  durations["n"], _format(durations.get("mean"), 1),
+                                  _format(durations.get("median"), 1), _format(entry["pool_setup_ms"].get("mean"), 1)])
+        planning_section = ("<h2>有效观测与规划耗时</h2><p>主动阶段从初始化后的第一次选点起计，"
+                            "包含回退选择与随后检测失败的拍次。规划耗时覆盖每次选点计算。冻结候选池的初建耗时按轮单列。"
+                            "回放耗时由本次回放环境重新测量。</p>" +
+                            _table(["方法", "全程有效/尝试", "主动有效/尝试", "有计时的主动拍数", "每拍均值（ms）",
+                                    "每拍中位数（ms）", "初建池均值（ms）"], planning_rows))
     by_step = []
     for step in _tick_steps(budget):
         cp = result["checkpoints"].get(step, {})
@@ -396,12 +435,28 @@ def _write_report(trial, result, audit, config):
     if "dvqf" in methods:
         scheme += ("DVQF 根据各历史帧对候选相机位姿的末端预测分歧和近邻惩罚，在线生成多朝向指令。"
                    "与 CVG25 的整流程对比同时包含候选几何、初始化和求解器的差异。")
-    if "crv2023" in methods:
-        scheme += ("本实验台的 CRV 2023 采用三角形初始化，再从期望的板心像素与深度生成候选视点，"
-                   "按七维 RGB-D 预测信息增益选点，用 CVG25 求解器估计手眼外参与深度倍率。")
-    park_methods = [LABELS[m] for m in methods if m not in (*GRID_METHODS, "crv2023", "dvqf")]
+    if set(methods).intersection(CRV_METHODS):
+        scheme += ("CRV 2023 及其质量评分、退火变体采用相同的三角形初始化，按板心像素与深度生成固定朝向的起始候选池，"
+                   "用 CVG25 求解器估计手眼外参与深度倍率。")
+    if set(methods).intersection({"crv2023_quality", "crv2023_quality_anneal"}):
+        scheme += "质量评分以有效观测概率乘以采用角点定位协方差的七维信息增益。"
+    if set(methods).intersection({"crv2023_anneal", "crv2023_quality_anneal"}):
+        scheme += "退火从本拍网格最高分点出发，继续搜索连续像素与深度目标，并保留遇到的最高分可行位姿。"
+    park_methods = [LABELS[m] for m in methods if m not in (*GRID_METHODS, *CRV_LABELS, "dvqf")]
     if park_methods:
         scheme += f"{'、'.join(park_methods)}使用多朝向机械臂视点及 Park–Martin 求解器。"
+    if "crv_board_pose" in methods:
+        scheme += ("CRV 多角点板位姿使用 ChArUco 角点的 PnP 估计，并按多个预测角点对手眼外参的信息增益选点。"
+                   "用 Park–Martin 求取初值后，联合优化全部已采角点的重投影误差，估计手眼外参和板在基座系中的位姿。"
+                   "候选池含 48 个不同的机械臂位姿，48 拍耗尽候选后，选点顺序的效果应从中间预算比较。")
+    if set(methods).intersection(BOARD_POSE_VARIANTS):
+        scheme += ("多角点消融与最终方法共用 192 个多朝向候选，从可见 ChArUco 角点估计板位姿。"
+                   "以 Park–Martin 初始化，再联合优化手眼外参与基座系板位姿，使已采角点的重投影误差最小。"
+                   "三种方法均关闭整板入镜硬限制。")
+    if set(methods).intersection({"crv_board_pose_quality", "crv_board_pose_quality_anneal"}):
+        scheme += "多角点质量评分用冻结模型预测有效观测概率与角点保留比例，按两者修正预期信息增益。"
+    if set(methods).intersection({"crv_board_pose_anneal", "crv_board_pose_quality_anneal"}):
+        scheme += "多角点退火从本拍最高分的离散候选出发，扰动七个关节搜索 32 步，采集最高分可行位姿。"
     source_text = f"{rounds} 组数据 · {source}" if rounds > 1 else source
     curve_caption = "横轴为算法已经选择的视点数，缺少估计的步骤留空。"
     final_text = "下表列出各方法最后一次拍摄后的误差。"
@@ -433,6 +488,7 @@ thead{background:#eef5f3} tr>:first-child{text-align:left} code{overflow-wrap:an
 <h2>完成 {budget} 次拍摄后的精度</h2><p>有效采图按检测结果统计，失败也占一次预算。{final_text}{scheme}</p>{summary_table}
 <h2>达到精度门槛的拍数</h2>
 <p>平移误差 ≤ 0.5 mm 且旋转误差 ≤ 0.05° 时记为达标。{threshold_text}</p>{accuracy_table}
+{planning_section}
 <h2>相同拍数下的误差</h2><p>三项误差在所选方法中均可计算时纳入比较。</p>{checkpoint_table}
 {gain}
 <h2>复现与逐次记录</h2><p>每个方法的采图预算为 {budget} 次。{reproduce}点击“逐拍选点”查看该方法实际使用的视点顺序。</p>

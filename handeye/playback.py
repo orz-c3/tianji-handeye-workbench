@@ -8,6 +8,7 @@ from tkinter import ttk
 
 from PIL import Image, ImageTk
 
+from .method_labels import CRV_LABELS
 from .orbit import OrbitPanel
 
 
@@ -21,7 +22,7 @@ METHOD_NAMES = {
     "cvg25_nbv": "信息增益 NBV + CVG25（RGB-D）",
     "dvqf": "DVQF（板系多朝向）",
     "cvg25_dvqf": "DVQF 评分 + CVG25（固定网格）",
-    "crv2023": "CRV 2023",
+    **CRV_LABELS,
     "information": "信息增益（NBV）", "diversity": "位姿多样性",
     "random": "随机选点", "custom": "我的选点策略",
 }
@@ -165,6 +166,9 @@ class _RunPanel(ttk.Frame):
         reduction = _number(row.get("heldout_reduction_px"))
         if gain is not None:
             details.append(f"预测增益 {gain:.3g}")
+        planning = _number(row.get("planning_ms"))
+        if planning is not None:
+            details.append(f"选点 {planning:.1f} ms")
         dvqf_score = _number(row.get("dvqf_score"))
         if dvqf_score is not None:
             details.append(f"DVQF 评分 {dvqf_score:.4g}")
@@ -287,7 +291,7 @@ class PlaybackView(ttk.Frame):
         self.round_box.pack(side="left", padx=(4, 12))
         self.round_box.bind("<<ComboboxSelected>>", self._round_changed)
         self.metric = tk.StringVar(self, value=next(iter(METRICS)))
-        self.panel_metrics = [tk.StringVar(self, value=self.metric.get()) for _ in range(3)]
+        self.panel_metrics = [tk.StringVar(self, value=self.metric.get()) for _ in range(4)]
         self.metric_label = ttk.Label(toolbar, text="统一切换指标")
         self.metric_label.pack(side="left")
         metric_box = ttk.Combobox(toolbar, state="readonly", textvariable=self.metric, width=19, values=list(METRICS))
@@ -329,7 +333,7 @@ class PlaybackView(ttk.Frame):
         if not index:
             raise ValueError(f"没有已完成的采图记录：{trial}")
         methods = list(methods) if methods is not None else list(next(iter(index.values())))
-        if len(methods) not in (1, 2, 3) or any(m not in folders for folders in index.values() for m in methods):
+        if not 1 <= len(methods) <= 4 or any(m not in folders for folders in index.values() for m in methods):
             raise ValueError("所选方法的采图记录不完整。")
         self.clear()
         self.index, self.methods = index, methods
@@ -346,8 +350,8 @@ class PlaybackView(ttk.Frame):
         selected = list(self.index)[self.round_box.current()]
         for i, method in enumerate(self.methods):
             panel = _RunPanel(self, method, self.index[selected][method],
-                              ("主方法", "副方法", "第三方法")[i],
-                              ("#176887", "#ae5128", "#367246")[i], self.panel_metrics[i])
+                              ("主方法", "副方法", "第三方法", "第四方法")[i],
+                              ("#176887", "#ae5128", "#367246", "#72428a")[i], self.panel_metrics[i])
             self.panels.append(panel)
             self.panel_stack.rowconfigure(i, weight=1, uniform="runs")
             panel.grid(row=i, column=0, sticky="nsew", pady=(0, 3))

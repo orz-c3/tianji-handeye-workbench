@@ -1,4 +1,4 @@
-"""Compare up to three hand-eye methods with shared holdouts and a common budget."""
+"""Compare up to four hand-eye methods with shared holdouts and a common budget."""
 import argparse
 from contextlib import redirect_stdout
 from datetime import datetime
@@ -14,8 +14,10 @@ import traceback
 
 from .capture_cvg25_pairs import COMPARISON_DESTINATION, DESTINATION, SEEDS
 from .cvg25_nbv import DEPTH_SIGMA_M, PIXEL_SIGMA_PX
-from .experiment import DEFAULT_GRID_METHODS, DEFAULT_RESULTS, GRID_METHODS, METHODS, NBV_METHODS, RGBD_METHODS, ROOT, run
+from .experiment import (ARM_METHODS, BOARD_POOL_IDS, BOARD_POSE_METHOD, BOARD_POSE_VARIANTS, CRV_METHODS,
+                         DEFAULT_GRID_METHODS, DEFAULT_RESULTS, GRID_METHODS, METHODS, RGBD_METHODS, ROOT, run)
 from .kinematics import MODEL_ID, URDF_SHA256
+from .method_labels import CRV_LABELS
 from .vision import cv2
 
 
@@ -33,8 +35,25 @@ def save_config(path, config):
     tmp.replace(path)
 
 
+def snapshot_model(trial, filename, default_model, key, original_trial):
+    """Copy the coefficients used for selection and verify any original capture fingerprint."""
+    source = default_model
+    recorded = None
+    if original_trial is not None and (original_trial / "run_config.json").is_file():
+        original = json.loads((original_trial / "run_config.json").read_text(encoding="utf-8-sig"))
+        recorded = original.get(key)
+        if recorded:
+            source = original_trial / recorded["file"]
+    data = source.read_bytes()
+    fingerprint = sha256(data).hexdigest()
+    if recorded and fingerprint != recorded["sha256"]:
+        raise ValueError(f"已保存的质量模型与采图时的指纹不一致：{source}")
+    (trial / filename).write_bytes(data)
+    return dict(file=filename, sha256=fingerprint)
+
+
 LABELS = {"cvg25_grid": "CVG25 固定网格", "cvg25_nbv": "NBV + CVG25", "information": "信息增益（NBV）",
-          "crv2023": "CRV 2023", "diversity": "位姿多样性", "random": "随机选点", "custom": "我的选点策略",
+          **CRV_LABELS, "diversity": "位姿多样性", "random": "随机选点", "custom": "我的选点策略",
           "dvqf": "DVQF 板系多朝向", "cvg25_dvqf": "DVQF 评分 + CVG25"}
 
 
@@ -54,7 +73,7 @@ def saved_dataset_id(root):
     return min(saved)
 
 
-def capture_fresh(isaac, seeds, capture_root, trial, methods, budget, selected_only):
+def capture_fresh(isaac, seeds, capture_root, trial, methods, budget, selected_only, model_env=None):
     prefix = {str(seed): (f"第 {index}/{len(seeds)} 组 · " if len(seeds) > 1 else "")
               for index, seed in enumerate(seeds, start=1)}
     if selected_only:
@@ -64,8 +83,10 @@ def capture_fresh(isaac, seeds, capture_root, trial, methods, budget, selected_o
         command = [str(isaac / "python.bat"), "-m", "handeye.capture_cvg25_pairs",
                    "--output", str(capture_root), "--seeds", *map(str, seeds)]
     with (trial / "isaac.log").open("w", encoding="utf-8") as log:
+        env = {**os.environ, "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"}
+        env.update(model_env or {})
         with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              env={**os.environ, "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"},
+                              env=env,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                               text=True, encoding="utf-8", errors="replace") as child:
             for line in child.stdout:
@@ -105,13 +126,32 @@ def round_dataset(root, seed, methods, budget):
             any(v.get("role") == "observation" for v in data["views"])
             or ("crv2023" in data.get("methods", ()) and data.get("budget", 0) >= budget)):
         raise ValueError("CRV 2023 回放需要含该方法实际采图记录的图库，请选取对应实验或重新采图。")
+    variants = set(methods).intersection(CRV_METHODS) - {"crv2023"}
+    if variants and budget > 3 and (
+            not variants.issubset(data.get("methods", ())) or data.get("budget", 0) < budget):
+        raise ValueError("该图库缺少所选 CRV 2023 变体在指定预算内的采图记录。")
     if "dvqf" in methods:
         native_views = [v for v in data["views"] if v.get("role") == "dvqf" and "image" in v]
         if len(native_views) < budget:
             raise ValueError("所选图库缺少 DVQF 在线生成的多朝向观测。请指定对应的 DVQF 采集目录或使用实时采图。")
-    if any(m in NBV_METHODS for m in methods) and (
+    if set(methods).intersection(set(ARM_METHODS) - set(BOARD_POSE_VARIANTS)) and (
             data.get("acquisition") != "method_comparison" or sum(2000 <= i < 3000 for i in ids) < budget):
         raise ValueError("所选图库缺少常规机械臂视点；请使用自动匹配图库，或用所选方法重新采图。")
+    if BOARD_POSE_METHOD in methods and {i for i in ids if 2000 <= i < 3000} != set(range(2000, 2048)):
+        raise ValueError("多角点板位姿方法回放需要完整的 48 个多朝向候选指令。")
+    board_variants = set(methods).intersection(BOARD_POSE_VARIANTS)
+    if board_variants:
+        catalog = {v["id"] for v in data["views"] if v.get("role") == "board_variant"}
+        if catalog != set(BOARD_POOL_IDS):
+            raise ValueError("所选方法需要含完整 192 个多朝向候选指令的新版图库。")
+        if data.get("partial_bank"):
+            if not board_variants.issubset(data.get("methods", ())) or data.get("budget", 0) < budget:
+                raise ValueError("所选图库缺少新多角点 CRV 对应方法或指定预算的采图记录。")
+            images = {v["id"] for v in data["views"] if "image" in v}
+            for method in board_variants:
+                selected = data.get("selected_by_method", {}).get(method, [])[:budget]
+                if len(selected) != budget or not images.issuperset(selected) or not images.issuperset(held):
+                    raise ValueError(f"所选图库缺少 {LABELS[method]} 在该预算内的图像或独立测试图。")
     return directory
 
 
@@ -125,7 +165,9 @@ def observation_bank(output, methods, budget, seeds):
         recorded_budget = config.get("budget", 0)
         # Shorter fixed-grid schedules use different initialization commands.
         # A full 48-view grid has all frames for any shorter grid schedule.
-        prefix_methods = {"crv2023", "dvqf"}
+        # Built-in arm policies also choose each successive view independently
+        # of the remaining budget. A user-defined policy can inspect that budget.
+        prefix_methods = {*CRV_METHODS, *ARM_METHODS, "dvqf"} - {"custom"}
         if recorded_budget == 48:
             prefix_methods.update(GRID_METHODS)
         short_replay = set(methods) <= prefix_methods
@@ -133,18 +175,24 @@ def observation_bank(output, methods, budget, seeds):
                 and set(methods).issubset(config["methods"])
                 and (recorded_budget == budget or (recorded_budget > budget and short_replay))
                 and set(seeds or ()).issubset(config["seeds"]) and (path.parent / "captures").is_dir()):
-            return path.parent / "captures"
+            candidate = path.parent / "captures"
+            try:
+                for seed in seeds or [saved_dataset_id(candidate)]:
+                    round_dataset(candidate, seed, methods, budget)
+            except (ValueError, FileNotFoundError):
+                continue
+            return candidate
     raise FileNotFoundError("未找到与所选动态视点方法匹配的实时实验。请重新采图或指定已有实验图库。")
 
 
 def experiment(args):
     methods = list(args.methods)
-    if not 1 <= len(methods) <= 3 or len(set(methods)) != len(methods) or not set(methods) <= set(METHODS):
-        raise ValueError("请选择一至三个不同的方法")
+    if not 1 <= len(methods) <= 4 or len(set(methods)) != len(methods) or not set(methods) <= set(METHODS):
+        raise ValueError("请选择一至四个不同的方法")
     budget = args.budget
     if not 1 <= budget <= 48:
         raise ValueError("每种方法的采图预算须为 1 到 48")
-    include_arm = any(m in NBV_METHODS for m in methods)
+    include_arm = any(m in ARM_METHODS for m in methods)
     isaac = Path(os.environ.get("ISAAC_SIM_PATH", "D:/Isaac/Sim")).resolve()
     if args.backend == "isaac-live" and not (isaac / "python.bat").is_file():
         raise FileNotFoundError(f"找不到 Isaac Sim 的 python.bat，请检查 ISAAC_SIM_PATH：{isaac}")
@@ -154,7 +202,7 @@ def experiment(args):
     if args.backend == "replay":
         if args.captures:
             replay_root = args.captures.resolve()
-        elif "crv2023" in methods or "dvqf" in methods:
+        elif set(methods).intersection((*CRV_METHODS, *BOARD_POSE_VARIANTS, "dvqf")):
             replay_root = observation_bank(args.output, methods, budget, getattr(args, "seeds", None))
         else:
             replay_root = (COMPARISON_DESTINATION if include_arm else DESTINATION).resolve()
@@ -175,6 +223,7 @@ def experiment(args):
                   budget=budget, heldout_per_seed=6, model_id=MODEL_ID, urdf_sha256=URDF_SHA256,
                   sigma_pixel_px=PIXEL_SIGMA_PX, sigma_axial_depth_m=DEPTH_SIGMA_M,
                   solvers={m:("AX=XB + nonlinear refinement" if m == "dvqf" else
+                              "Park-Martin + joint corner reprojection" if m in (BOARD_POSE_METHOD, *BOARD_POSE_VARIANTS) else
                               "CVG25 Nelder-Mead + SVD" if m in RGBD_METHODS else "Park-Martin") for m in methods},
                   depth_scale_initial=1.0,
                   python=platform.python_version(), opencv=cv2.__version__, run_folders={},
@@ -185,8 +234,35 @@ def experiment(args):
         from .paired_report import generate_report
         import matplotlib.pyplot  # Check the desktop plotting runtime before starting Isaac.
         config["packages"] = {name:version(name) for name in ("numpy","scipy","matplotlib","Pillow")}
-        method_sources = (["crv2023"] if "crv2023" in methods else []) + (
+        crv_methods = set(methods).intersection(CRV_METHODS)
+        method_sources = (["crv2023"] if crv_methods else []) + (
             ["dvqf"] if {"dvqf", "cvg25_dvqf"}.intersection(methods) else [])
+        board_variants = set(methods).intersection(BOARD_POSE_VARIANTS)
+        if BOARD_POSE_METHOD in methods or board_variants:
+            method_sources.append("crv_board_pose")
+        if crv_methods - {"crv2023"} or board_variants:
+            method_sources.append("crv_variants")
+        model_env = {}
+        original_trial = None
+        if replay_root:
+            original_trial = round_dataset(replay_root, seeds[0], methods, budget).parent.parent
+        if {"crv2023_quality", "crv2023_quality_anneal"}.intersection(methods):
+            method_sources.append("crv_quality")
+            model = Path(__file__).with_name("crv_quality_model.json")
+            config["quality_model"] = snapshot_model(trial, model.name, model, "quality_model", original_trial)
+            model_env["HAND_EYE_QUALITY_MODEL"] = str(trial / model.name)
+        if board_variants:
+            from handeye.crv_variants import ANNEAL_STEPS
+            config["board_pose_variants"] = dict(initial_candidates=len(BOARD_POOL_IDS), full_board=False,
+                                                  annealing_steps_per_search=ANNEAL_STEPS)
+            for module in ("policy", "pool", "quality"):
+                relative = f"experiments/board_factorial/{module}.py"
+                config["source_sha256"][relative] = sha256((ROOT / relative).read_bytes()).hexdigest()
+        if {"crv_board_pose_quality", "crv_board_pose_quality_anneal"}.intersection(board_variants):
+            from experiments.board_factorial.quality import MODEL
+            filename = "board_quality_model.json"
+            config["board_quality_model"] = snapshot_model(trial, filename, MODEL, "board_quality_model", original_trial)
+            model_env["HAND_EYE_BOARD_QUALITY_MODEL"] = str(trial / filename)
         if "dvqf" in methods:
             method_sources.append("dvqf_observations")
         if "cvg25_dvqf" in methods:
@@ -203,7 +279,7 @@ def experiment(args):
         save_config(config_path, config)
         if args.backend == "isaac-live":
             progress("正在启动 Isaac，重新采集实验数据")
-            capture_fresh(isaac, seeds, capture_root, trial, methods, budget, selected_live)
+            capture_fresh(isaac, seeds, capture_root, trial, methods, budget, selected_live, model_env)
         datasets = {}
         if capture_root is not None:
             for seed in seeds:
@@ -228,7 +304,9 @@ def experiment(args):
                         options = argparse.Namespace(method=method, backend="replay" if capture_root else "pinhole",
                                                      budget=budget, seed=seed, comparison=True,
                                                      dataset=datasets.get(seed), scene_seed=seed,
-                                                     output=output, progress_json=False)
+                                                     output=output, progress_json=False,
+                                                     quality_model_path=model_env.get("HAND_EYE_QUALITY_MODEL"),
+                                                     board_quality_model_path=model_env.get("HAND_EYE_BOARD_QUALITY_MODEL"))
                         with redirect_stdout(log):
                             directory = run(options)
                     config["run_folders"].setdefault(str(seed), {})[method] = directory.relative_to(trial).as_posix()
@@ -254,7 +332,7 @@ def main():
     parser.add_argument("--backend", choices=("isaac-live","replay","pinhole"), default="isaac-live")
     parser.add_argument("--methods", choices=METHODS, nargs="+", default=DEFAULT_GRID_METHODS)
     parser.add_argument("--budget", type=int, default=48)
-    parser.add_argument("--seeds", nargs="+", type=int, help=argparse.SUPPRESS)  # Legacy batch commands.
+    parser.add_argument("--seeds", nargs="+", type=int, help="Data round IDs for paired comparisons")
     parser.add_argument("--captures", type=Path, help="Saved bank containing seed_N subdirectories (replay)")
     parser.add_argument("--output", type=Path, default=DEFAULT_RESULTS / "paired")
     experiment(parser.parse_args())
