@@ -73,6 +73,11 @@ def refine(observations, X, Y, K):
     points = np.concatenate([o.object_points for o in observations])
     measured = np.concatenate([o.image_points for o in observations])
     frame = np.repeat(np.arange(len(grips)), [len(o.object_points) for o in observations])
+    residual_scale = None
+    if any(o.corner_weights is not None for o in observations):
+        weights = [o.corner_weights if o.corner_weights is not None else np.ones(len(o.image_points))
+                   for o in observations]
+        residual_scale = np.sqrt(np.concatenate(weights))[:, None]
     if len(points) < 6 or not (np.isfinite(points).all() and np.isfinite(measured).all()):
         return X, Y
 
@@ -89,6 +94,8 @@ def refine(observations, X, Y, K):
         xyz = np.einsum("nij,nj->ni", camera_board[frame, :3, :3], points) + camera_board[frame, :3, 3]
         uvw = xyz @ K.T
         residual = uvw[:, :2] / np.maximum(uvw[:, 2:3], 1e-8) - measured
+        if residual_scale is not None:
+            residual = residual * residual_scale
         front = np.einsum("ni,ni->n", camera_board[:, :3, 2], camera_board[:, :3, 3])
         valid = bool((xyz[:, 2] > 1e-8).all() and (front > 0).all())
         return residual.ravel(), valid

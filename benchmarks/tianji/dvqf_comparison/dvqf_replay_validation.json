@@ -1,0 +1,385 @@
+{
+  "validation": "Live Isaac RTX versus desktop replay of archived RGB-D frames, recorded wrists and held-out images using the same DVQF planner, detector and solver. Every decision is recomputed before capture lookup. Desktop verification omitted redundant image output for seeds other than 7.",
+  "replay_python": "3.12.10",
+  "seeds": [
+    7,
+    19,
+    42,
+    71,
+    101,
+    137,
+    256,
+    401,
+    731,
+    2023
+  ],
+  "matched_decisions": 480,
+  "matched_detection_and_update_masks": true,
+  "exact_decision_fields": [
+    "view_id",
+    "selection_phase",
+    "board_view_id",
+    "candidate_count",
+    "near_penalty",
+    "history_pose_count"
+  ],
+  "max_abs_differences": {
+    "command_q": 4.990261159854015e-08,
+    "mean_T_base_gripper": 2.6564306865317633e-09,
+    "dvqf_score": 2.2321947207304405e-09,
+    "prediction_spread": 2.23219471552627e-10,
+    "T_camera_board": 0.0,
+    "curve_translation_mm": 3.2383193346308126e-07,
+    "curve_rotation_deg": 3.18130034121511e-07,
+    "curve_heldout_rmse_px": 1.0477196892844098e-06,
+    "T_gripper_camera": 2.74592036608734e-10,
+    "T_base_board": 2.741986637744276e-10
+  },
+  "absolute_tolerances": {
+    "command_q": 1e-05,
+    "mean_T_base_gripper": 1e-06,
+    "dvqf_score": 1e-05,
+    "prediction_spread": 1e-06,
+    "T_camera_board": 0.0,
+    "curve_translation_mm": 0.0001,
+    "curve_rotation_deg": 0.0001,
+    "curve_heldout_rmse_px": 0.0001,
+    "T_gripper_camera": 1e-06,
+    "T_base_board": 1e-06
+  },
+  "per_seed": [
+    {
+      "seed": 7,
+      "matched_decisions": 48,
+      "matched_detection_and_update_masks": true,
+      "valid_train_frames": 7,
+      "heldout_valid": 6,
+      "max_abs_differences": {
+        "command_q": 2.0926652660735456e-08,
+        "mean_T_base_gripper": 1.0024820001897083e-09,
+        "dvqf_score": 2.2321947207304405e-09,
+        "prediction_spread": 2.23219471552627e-10,
+        "T_camera_board": 0.0,
+        "curve_translation_mm": 2.290270520455273e-08,
+        "curve_rotation_deg": 2.0231983130503117e-08,
+        "curve_heldout_rmse_px": 1.1687896872558667e-07,
+        "T_gripper_camera": 1.9424609143392502e-10,
+        "T_base_board": 1.869307209023674e-10
+      },
+      "final_rtx": {
+        "translation_mm": 1.1600120679955421,
+        "rotation_deg": 0.09439799709100093,
+        "heldout_rmse_px": 0.36784188944177143
+      },
+      "final_replay": {
+        "translation_mm": 1.160012084705796,
+        "rotation_deg": 0.09439798899847297,
+        "heldout_rmse_px": 0.36784189018552954
+      },
+      "captured_commands_and_measured_poses_match_manifest": true
+    },
+    {
+      "seed": 19,
+      "matched_decisions": 48,
+      "matched_detection_and_update_masks": true,
+      "valid_train_frames": 5,
+      "heldout_valid": 6,
+      "max_abs_differences": {
+        "command_q": 2.371100427112083e-09,
+        "mean_T_base_gripper": 8.592149214337041e-11,
+        "dvqf_score": 4.1398239003509474e-11,
+        "prediction_spread": 4.139824117191382e-12,
+        "T_camera_board": 0.0,
+        "curve_translation_mm": 3.2383193346308126e-07,
+        "curve_rotation_deg": 1.5589310879519924e-07,
+        "curve_heldout_rmse_px": 1.0513819168056493e-07,
+        "T_gripper_camera": 1.1995224952210393e-10,
+        "T_base_board": 1.201898303104798e-10
+      },
+      "final_rtx": {
+        "translation_mm": 0.06382318946376654,
+        "rotation_deg": 0.052333284444104594,
+        "heldout_rmse_px": 0.5715028337746074
+      },
+      "final_replay": {
+        "translation_mm": 0.06382320390679627,
+        "rotation_deg": 0.0523332928012657,
+        "heldout_rmse_px": 0.5715029168963904
+      },
+      "captured_commands_and_measured_poses_match_manifest": true
+    },
+    {
+      "seed": 42,
+      "matched_decisions": 48,
+      "matched_detection_and_update_masks": true,
+      "valid_train_frames": 6,
+      "heldout_valid": 5,
+      "max_abs_differences": {
+        "command_q": 1.2439458352275778e-09,
+        "mean_T_base_gripper": 9.622286301080862e-11,
+        "dvqf_score": 2.033405110957176e-10,
+        "prediction_spread": 2.0334051283044108e-11,
+        "T_camera_board": 0.0,
+        "curve_translation_mm": 8.8120422625515e-09,
+        "curve_rotation_deg": 5.509497878752878e-09,
+        "curve_heldout_rmse_px": 2.454144212848952e-08,
+        "T_gripper_camera": 3.254131686336592e-11,
+        "T_base_board": 3.1679187051381064e-11
+      },
+      "final_rtx": {
+        "translation_mm": 0.8819366039032869,
+        "rotation_deg": 0.07285700286721136,
+        "heldout_rmse_px": 0.2976913843804958
+      },
+      "final_replay": {
+        "translation_mm": 0.8819365998226715,
+        "rotation_deg": 0.07285700349752232,
+        "heldout_rmse_px": 0.2976913848350136
+      },
+      "captured_commands_and_measured_poses_match_manifest": true
+    },
+    {
+      "seed": 71,
+      "matched_decisions": 48,
+      "matched_detection_and_update_masks": true,
+      "valid_train_frames": 5,
+      "heldout_valid": 5,
+      "max_abs_differences": {
+        "command_q": 5.728475471755701e-10,
+        "mean_T_base_gripper": 5.2340742850987e-11,
+        "dvqf_score": 9.169614720305752e-11,
+        "prediction_spread": 9.169614720305752e-12,
+        "T_camera_board": 0.0,
+        "curve_translation_mm": 1.1564959603860281e-07,
+        "curve_rotation_deg": 3.3784536059358605e-08,
+        "curve_heldout_rmse_px": 1.5118502633137965e-07,
+        "T_gripper_camera": 9.236186815364533e-11,
+        "T_base_board": 9.171791104378713e-11
+      },
+      "final_rtx": {
+        "translation_mm": 0.06253172499521581,
+        "rotation_deg": 0.017340991908294683,
+        "heldout_rmse_px": 0.1960574382195305
+      },
+      "final_replay": {
+        "translation_mm": 0.06253173244093488,
+        "rotation_deg": 0.01734099627993926,
+        "heldout_rmse_px": 0.19605745091223972
+      },
+      "captured_commands_and_measured_poses_match_manifest": true
+    },
+    {
+      "seed": 101,
+      "matched_decisions": 48,
+      "matched_detection_and_update_masks": true,
+      "valid_train_frames": 5,
+      "heldout_valid": 6,
+      "max_abs_differences": {
+        "command_q": 2.5441841966511447e-09,
+        "mean_T_base_gripper": 1.5325168911672904e-10,
+        "dvqf_score": 1.7894209725088928e-10,
+        "prediction_spread": 1.789420998529745e-11,
+        "T_camera_board": 0.0,
+        "curve_translation_mm": 7.109309280162179e-09,
+        "curve_rotation_deg": 2.991017329992407e-08,
+        "curve_heldout_rmse_px": 2.2748889599855104e-07,
+        "T_gripper_camera": 2.74592036608734e-10,
+        "T_base_board": 2.741986637744276e-10
+      },
+      "final_rtx": {
+        "translation_mm": 0.08282170581013255,
+        "rotation_deg": 0.02537830782842344,
+        "heldout_rmse_px": 0.268706662572848
+      },
+      "final_replay": {
+        "translation_mm": 0.08282170628282055,
+        "rotation_deg": 0.025378294099045587,
+        "heldout_rmse_px": 0.2687065508203924
+      },
+      "captured_commands_and_measured_poses_match_manifest": true
+    },
+    {
+      "seed": 137,
+      "matched_decisions": 48,
+      "matched_detection_and_update_masks": true,
+      "valid_train_frames": 6,
+      "heldout_valid": 4,
+      "max_abs_differences": {
+        "command_q": 5.345725528904666e-10,
+        "mean_T_base_gripper": 8.206857415871127e-11,
+        "dvqf_score": 3.262427133998713e-11,
+        "prediction_spread": 3.262426787054018e-12,
+        "T_camera_board": 0.0,
+        "curve_translation_mm": 5.702638281035455e-08,
+        "curve_rotation_deg": 4.611839334728307e-08,
+        "curve_heldout_rmse_px": 2.1223528734459762e-07,
+        "T_gripper_camera": 1.5819331955491123e-11,
+        "T_base_board": 1.5220269489191196e-11
+      },
+      "final_rtx": {
+        "translation_mm": 0.1607163393986357,
+        "rotation_deg": 0.0134295037515944,
+        "heldout_rmse_px": 0.17569762993208646
+      },
+      "final_replay": {
+        "translation_mm": 0.16071633140407882,
+        "rotation_deg": 0.013429503914429035,
+        "heldout_rmse_px": 0.17569763005515
+      },
+      "captured_commands_and_measured_poses_match_manifest": true
+    },
+    {
+      "seed": 256,
+      "matched_decisions": 48,
+      "matched_detection_and_update_masks": true,
+      "valid_train_frames": 6,
+      "heldout_valid": 6,
+      "max_abs_differences": {
+        "command_q": 6.088494153289048e-10,
+        "mean_T_base_gripper": 2.0232820974186438e-10,
+        "dvqf_score": 3.3249038244864693e-10,
+        "prediction_spread": 3.3249038071392345e-11,
+        "T_camera_board": 0.0,
+        "curve_translation_mm": 7.151547528477797e-08,
+        "curve_rotation_deg": 3.702842533287454e-08,
+        "curve_heldout_rmse_px": 1.940956374513192e-07,
+        "T_gripper_camera": 2.7954326353718528e-11,
+        "T_base_board": 2.741956661722611e-11
+      },
+      "final_rtx": {
+        "translation_mm": 0.19900889419661735,
+        "rotation_deg": 0.014726133061863744,
+        "heldout_rmse_px": 0.227916538782247
+      },
+      "final_replay": {
+        "translation_mm": 0.19900888750057294,
+        "rotation_deg": 0.014726133705351249,
+        "heldout_rmse_px": 0.22791653988514224
+      },
+      "captured_commands_and_measured_poses_match_manifest": true
+    },
+    {
+      "seed": 401,
+      "matched_decisions": 48,
+      "matched_detection_and_update_masks": true,
+      "valid_train_frames": 8,
+      "heldout_valid": 5,
+      "max_abs_differences": {
+        "command_q": 1.007332511848702e-08,
+        "mean_T_base_gripper": 9.309483739450286e-10,
+        "dvqf_score": 5.480698395121664e-10,
+        "prediction_spread": 5.480698533899542e-11,
+        "T_camera_board": 0.0,
+        "curve_translation_mm": 6.078098147010991e-08,
+        "curve_rotation_deg": 4.964207329927195e-08,
+        "curve_heldout_rmse_px": 2.2766129698092996e-07,
+        "T_gripper_camera": 7.394194978527224e-11,
+        "T_base_board": 7.232983656457748e-11
+      },
+      "final_rtx": {
+        "translation_mm": 2.5796499284774623,
+        "rotation_deg": 0.21211041055517837,
+        "heldout_rmse_px": 0.9513058497802779
+      },
+      "final_replay": {
+        "translation_mm": 2.5796499687433316,
+        "rotation_deg": 0.2121104148543205,
+        "heldout_rmse_px": 0.9513058535182829
+      },
+      "captured_commands_and_measured_poses_match_manifest": true
+    },
+    {
+      "seed": 731,
+      "matched_decisions": 48,
+      "matched_detection_and_update_masks": true,
+      "valid_train_frames": 7,
+      "heldout_valid": 5,
+      "max_abs_differences": {
+        "command_q": 2.0020462621062052e-08,
+        "mean_T_base_gripper": 6.903232985244756e-10,
+        "dvqf_score": 6.281256799411938e-10,
+        "prediction_spread": 6.281256808085556e-11,
+        "T_camera_board": 0.0,
+        "curve_translation_mm": 7.458337369925516e-08,
+        "curve_rotation_deg": 5.500753551962445e-08,
+        "curve_heldout_rmse_px": 1.6664411250921773e-07,
+        "T_gripper_camera": 5.021559557061295e-11,
+        "T_base_board": 4.918221385707966e-11
+      },
+      "final_rtx": {
+        "translation_mm": 0.5299958817686871,
+        "rotation_deg": 0.03792677231057448,
+        "heldout_rmse_px": 0.2081856987732219
+      },
+      "final_replay": {
+        "translation_mm": 0.5299959077928632,
+        "rotation_deg": 0.03792677436704934,
+        "heldout_rmse_px": 0.20818570423863256
+      },
+      "captured_commands_and_measured_poses_match_manifest": true
+    },
+    {
+      "seed": 2023,
+      "matched_decisions": 48,
+      "matched_detection_and_update_masks": true,
+      "valid_train_frames": 6,
+      "heldout_valid": 6,
+      "max_abs_differences": {
+        "command_q": 4.990261159854015e-08,
+        "mean_T_base_gripper": 2.6564306865317633e-09,
+        "dvqf_score": 1.662585180639553e-09,
+        "prediction_spread": 1.6625851802058722e-10,
+        "T_camera_board": 0.0,
+        "curve_translation_mm": 2.2360455534387036e-07,
+        "curve_rotation_deg": 3.18130034121511e-07,
+        "curve_heldout_rmse_px": 1.0477196892844098e-06,
+        "T_gripper_camera": 2.0481352724921464e-11,
+        "T_base_board": 2.00718885956519e-11
+      },
+      "final_rtx": {
+        "translation_mm": 0.7137454002746886,
+        "rotation_deg": 0.05971320172768554,
+        "heldout_rmse_px": 0.23694095070295815
+      },
+      "final_replay": {
+        "translation_mm": 0.7137454072113303,
+        "rotation_deg": 0.059713202569980674,
+        "heldout_rmse_px": 0.23694095138216556
+      },
+      "captured_commands_and_measured_poses_match_manifest": true
+    }
+  ],
+  "failed_acquisition_diagnostics": {
+    "phase_counts": {
+      "initialization_success": 50,
+      "initialization_failure": 0,
+      "active_success": 11,
+      "active_failure": 419
+    },
+    "detected_rgb_charuco_corners_histogram": {
+      "0": 181,
+      "1": 81,
+      "2": 71,
+      "3": 38,
+      "4": 18,
+      "5": 11,
+      "6": 4,
+      "7": 6,
+      "8": 7,
+      "9": 2
+    },
+    "corners_with_finite_positive_depth_histogram": {
+      "0": 181,
+      "1": 81,
+      "2": 71,
+      "3": 38,
+      "4": 18,
+      "5": 11,
+      "6": 4,
+      "7": 6,
+      "8": 7,
+      "9": 2
+    },
+    "failed_with_at_least_10_rgb_corners": []
+  }
+}

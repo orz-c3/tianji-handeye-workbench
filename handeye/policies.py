@@ -22,6 +22,7 @@ class Observation:
     reprojection_rmse_px: float | None
     reference_pixel: np.ndarray | None = None
     reference_depth_m: float | None = None
+    corner_weights: np.ndarray | None = None
 
 
 @dataclass(frozen=True)

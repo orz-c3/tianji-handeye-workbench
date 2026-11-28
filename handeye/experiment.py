@@ -23,24 +23,20 @@ from .cvg25 import fit_rgbd
 from .policies import Candidate, Observation, State, diverse_view, information_view, project, random_view
 from .kinematics import MODEL_ID, URDF_SHA256
 from .model_geometry import APPEARANCE_PATH
+from experiments.board_factorial.policy import ONLINE_METHOD
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DATA = ROOT / "datasets" / "tianji_full_body_rgbd"
 GRID_DATA = ROOT / "datasets" / "tianji_cvg25_grid_rgbd"
 NBV_METHODS = ("information", "random", "diversity", "custom")
 BOARD_POSE_METHOD = "crv_board_pose"
-BOARD_VARIANT_POLICIES = {
-    "crv_board_pose_quality": "crv2023_quality",
-    "crv_board_pose_anneal": "crv2023_anneal",
-    "crv_board_pose_quality_anneal": "crv2023_quality_anneal",
-}
-BOARD_POSE_VARIANTS = tuple(BOARD_VARIANT_POLICIES)
+BOARD_POSE_VARIANTS = ("crv_board_pose_quality", "crv_board_pose_anneal", "crv_board_pose_quality_anneal",
+                       ONLINE_METHOD)
 BOARD_POOL_IDS = range(12000, 12192)
 ARM_METHODS = (*NBV_METHODS, BOARD_POSE_METHOD, *BOARD_POSE_VARIANTS)
 DEFAULT_GRID_METHODS = ("cvg25_grid", "cvg25_nbv")
 GRID_METHODS = (*DEFAULT_GRID_METHODS, "cvg25_dvqf")
-CRV_METHODS = ("crv2023", "crv2023_quality", "crv2023_anneal", "crv2023_quality_anneal")
-RGBD_METHODS = (*GRID_METHODS, *CRV_METHODS)
+RGBD_METHODS = GRID_METHODS
 METHODS = (*ARM_METHODS, *RGBD_METHODS, "dvqf")
 DEFAULT_RESULTS = ROOT / "results" / "tianji"
 BOOTSTRAP = 5
@@ -86,7 +82,7 @@ def board_quality_predictor(args, source):
 
 class CameraSource:
     def __init__(self, backend, dataset, scene_seed, camera=None, depth=False, grid=False, comparison=False,
-                 observation_views=False, native=False, board_variant=False):
+                 native=False, board_variant=False):
         from .kinematics import RobotModel, T_FLANGE_CAMERA, T_BASE_BOARD
         self.camera = camera
         self.native = native
@@ -102,7 +98,6 @@ class CameraSource:
         self.seed = scene_seed
         self.robot = RobotModel()
         self.grid_views = []
-        self.recorded_observation_views = {}
         self.annealed_commands = {}
         self.annealed_methods = {}
         self.native_commands = {}
@@ -117,6 +112,7 @@ class CameraSource:
             if board_variant and not combined:
                 raise ValueError("此方法需要含 192 个多朝向候选指令的配对实验图库。")
             self.board_quality_model_sha256 = data.get("board_quality_model_sha256")
+            self.recorded_online_rule = data.get("online_quality_rule")
             if board_variant:
                 self.seed = data["seed"]
             if native and (not combined or "dvqf" not in data.get("methods", [])):
@@ -154,14 +150,13 @@ class CameraSource:
                     continue
                 elif role == "annealed":
                     recorded_method = v.get("method")
-                    if not (observation_views or board_variant) or (recorded_method in BOARD_POSE_VARIANTS) != board_variant:
+                    if not board_variant or recorded_method not in BOARD_POSE_VARIANTS:
                         continue
                     self.annealed_commands[view.id] = view
                     self.annealed_methods[view.id] = recorded_method
-                elif v.get("role") == "observation":
-                    if not observation_views:
-                        continue
-                    self.recorded_observation_views[view.id] = view
+                elif role == "observation":
+                    # Older mixed banks also contain retired single-point commands.
+                    continue
                 elif combined and ((grid and view.id >= 2000) or (not grid and 1000 <= view.id < 2000)):
                     continue
                 elif grid and view.id >= 1000:
@@ -218,25 +213,10 @@ class CameraSource:
         if grid and (not self.grid_views or len(self.views) < HOLDOUT):
             raise ValueError("缺少固定网格数据或独立测试视点。")
 
-    def register_observation_views(self, views):
-        if self.backend == "replay":
-            recorded = self.recorded_observation_views
-            if not recorded:
-                raise ValueError("此图库缺少 CRV 2023 的观测目标候选，请使用该方法采集的图库或实时采图。")
-            if recorded.keys() != {view.id for view in views}:
-                raise ValueError("CRV 2023 重新生成的候选清单与采集时不同。请核对初始化和图库。")
-            for view in views:
-                command = recorded[view.id]
-                if not (np.allclose(view.q, command.q, rtol=0, atol=1e-8)
-                        and np.allclose(view.T_base_gripper, command.T_base_gripper, rtol=0, atol=1e-8)):
-                    raise ValueError(f"CRV 2023 候选 {view.id} 的指令与记录不符。")
-        elif self.camera is not None and hasattr(self.camera, "register_observation_views"):
-            self.camera.register_observation_views(views)
-
     def register_annealed_view(self, view, method):
         if self.backend == "replay":
             saved = self.annealed_commands.get(view.id)
-            if (saved is None or self.annealed_methods[view.id] not in (None, method)
+            if (saved is None or self.annealed_methods[view.id] != method
                     or not np.allclose(saved.q, view.q, atol=1e-8, rtol=0)
                     or not np.allclose(saved.T_base_gripper, view.T_base_gripper, atol=1e-8, rtol=0)):
                 raise ValueError(f"图库缺少匹配的连续位姿 {view.id}，请选原配置或重新采图。")
@@ -268,7 +248,10 @@ class CameraSource:
             if self.depth_enabled:
                 self.last_depth = self.camera.last_depth
             return image, Candidate(view.id, view.q, pose)
-        rng = np.random.default_rng([self.seed, view.id])
+        # Paired annealing uses different manifest IDs for each policy's continuous
+        # commands. The same pose at the same attempt must get the same sensor noise.
+        noise_id = view.id - 200000 if 300000 <= view.id < 320000 else view.id
+        rng = np.random.default_rng([self.seed, noise_id])
         board_in_camera = np.linalg.inv(view.T_base_gripper @ self.truth) @ self.board
         if self.depth_enabled:
             self.last_depth = render_board_depth(board_in_camera)
@@ -335,9 +318,10 @@ def reprojection_rmse(observations, X, Y):
 
 class Episode:
     """A discrete, nonrepeating action space; failures consume one acquisition."""
-    def __init__(self, source, budget, seed, solver="park"):
+    def __init__(self, source, budget, seed, solver="park", *, observed_corner_weights=None):
         self.source = source
         self.solver = solver
+        self.observed_corner_weights = observed_corner_weights
         self.depth_scale = self.registration_rmse_m = None
         permutation = np.random.default_rng(seed).permutation(len(source.views))
         self.test = [source.views[i] for i in permutation[:HOLDOUT]]
@@ -392,6 +376,15 @@ class Episode:
         except ValueError as exc:
             record["reason"] = str(exc)
         else:
+            if self.observed_corner_weights is not None:
+                weights, diagnostics = self.observed_corner_weights(image, obs.corner_ids)
+                weights = np.asarray(weights, dtype=float)
+                if (weights.shape != (len(obs.corner_ids),) or not np.isfinite(weights).all()
+                        or np.any(weights <= 0)):
+                    raise ValueError("Expected positive finite inverse variances for all measured corners")
+                obs = replace(obs, corner_weights=weights)
+                record["post_capture_quality"] = dict(corner_ids=obs.corner_ids.tolist(),
+                                                       weights=weights.tolist(), diagnostics=diagnostics)
             self.observations.append(obs)
             record["success"] = True
             if len(self.observations) >= 3:
@@ -451,10 +444,8 @@ def resolve_method(args):
         return method, method, "board_reprojection"
     if method == "cvg25_dvqf":
         return method, "dvqf_grid_score", "cvg25"
-    if method in ("cvg25_nbv", "crv2023"):
+    if method == "cvg25_nbv":
         return method, "rgbd_joint_information", "cvg25"
-    if method in CRV_METHODS:
-        return method, method, "cvg25"
     if method == "cvg25_grid" or (method is None and solver == "cvg25" and not policy):
         return "cvg25_grid", "fixed_grid", "cvg25"
     if solver == "cvg25":
@@ -477,8 +468,6 @@ def save_image(path, image):
 def run(args, camera=None):
     method, policy_name, solver = resolve_method(args)
     grid = method in RGBD_METHODS
-    crv = method in CRV_METHODS
-    variant = crv and method != "crv2023"
     native = method == "dvqf"
     board_variant = method in BOARD_POSE_VARIANTS
     pose_method = solver == "board_reprojection"
@@ -488,34 +477,34 @@ def run(args, camera=None):
     if pose_method and args.dataset is None:
         from .capture_cvg25_pairs import COMPARISON_DESTINATION
         dataset = COMPARISON_DESTINATION / f"seed_{args.scene_seed}"
-    backend = "pinhole" if (crv or native or board_variant) and args.backend == "auto" and not args.dataset else args.backend
+    backend = "pinhole" if (native or board_variant) and args.backend == "auto" and not args.dataset else args.backend
     source = CameraSource(backend, dataset, args.scene_seed, camera, depth=rgbd, grid=grid,
-                          comparison=getattr(args, "comparison", False) or native or pose_method, observation_views=crv,
+                          comparison=getattr(args, "comparison", False) or native or pose_method,
                           native=native, board_variant=board_variant)
     episode = Episode(source, budget, args.seed, solver)
+    online = None
     if grid:
         from .cvg25_views import grid_order
-        if method in GRID_METHODS:
-            planned_ids = grid_order(source.grid_views, budget)
-        if method in ("cvg25_nbv", "crv2023"):
+        planned_ids = grid_order(source.grid_views, budget)
+        if method == "cvg25_nbv":
             from .cvg25_nbv import select_rgbd_view
-        if crv:
-            from .crv2023 import generate_observation_views, select_bootstrap_view
-            if variant:
-                from .crv_variants import select_variant_view
-                quality_model_path = getattr(args, "quality_model_path", None) or os.environ.get("HAND_EYE_QUALITY_MODEL")
-            attempted_commands = []
-            plan = None
-            pool_setup_ms = None
     elif native:
         from .dvqf import DVQFPlanner
         planner = DVQFPlanner(source.robot)
     elif board_variant:
-        from experiments.board_factorial.policy import choose_variant
-        from .crv_variants import ANNEAL_METHODS, ANNEAL_STEPS, QUALITY_METHODS
-        board_policy = BOARD_VARIANT_POLICIES[method]
+        from experiments.board_factorial.policy import ANNEAL_METHODS, ANNEAL_STEPS, QUALITY_METHODS, choose_variant
         quality, model_digest = (board_quality_predictor(args, source)
-                                 if board_policy in QUALITY_METHODS else (None, None))
+                                 if method in QUALITY_METHODS else (None, None))
+        if method == ONLINE_METHOD:
+            from experiments.board_factorial.online_quality import OnlineQuality
+            rule = getattr(args, "online_quality_rule", None)
+            recorded = getattr(source, "recorded_online_rule", None)
+            if source.backend == "replay" and recorded is None:
+                raise ValueError("在线质量评估回放需要使用包含本轮启用规则的采图记录。")
+            if rule is not None and recorded is not None and rule != recorded:
+                raise ValueError("在线质量评估规则与实时采图时的规则不一致。")
+            online = OnlineQuality(recorded if recorded is not None else rule)
+            quality = online.predict
     elif pose_method:
         from .crv_board_pose import choose
     else:
@@ -536,7 +525,7 @@ def run(args, camera=None):
             "views": [{"id": v.id, "q": v.q.tolist(), "T_base_gripper": v.T_base_gripper.tolist()}
                       for v in sorted(episode.pool.values(), key=lambda v: v.id)]})
     for index in range(budget):
-        if crv or pose_method:
+        if pose_method:
             selection_start = perf_counter()
         if native:
             command, decision = planner.next_view(episode.observations, episode.X, episode.acquired_views)
@@ -544,7 +533,7 @@ def run(args, camera=None):
             episode.pool[action] = command
             decision.update(command_q=command.q.tolist(), command_T_base_tcp=command.T_base_gripper.tolist())
         elif board_variant:
-            command, decision = choose_variant(board_policy, episode.pool.values(), episode.observations,
+            command, decision = choose_variant(method, episode.pool.values(), episode.observations,
                                                episode.X, episode.Y, K, source.robot, seed=args.seed,
                                                attempt=index + 1, full_board=False, attempted=episode.acquired_views,
                                                quality=quality)
@@ -553,43 +542,19 @@ def run(args, camera=None):
                 source.register_annealed_view(command, method)
                 episode.pool[action] = command
             decision.update(command_q=command.q.tolist(), command_T_base_tcp=command.T_base_gripper.tolist())
+            if online is not None:
+                online_prediction = online.before(command, episode.X, episode.Y, K)
+                decision["online_quality"] = online_prediction
         elif pose_method:
             action, decision = choose(episode.pool.values(), episode.observations, episode.X, episode.Y, K)
         elif grid:
-            if crv and episode.X is None:
-                action, decision = select_bootstrap_view(episode.pool.values(), episode.observations,
-                                                         source.base_reference)
-            elif method == "cvg25_dvqf" and episode.X is not None:
+            if method == "cvg25_dvqf" and episode.X is not None:
                 from .dvqf_grid import select_grid_view
                 action, decision = select_grid_view(episode.pool.values(), episode.observations,
                                                     episode.X, episode.Y, source.base_reference)
-            elif (method == "cvg25_nbv" or crv) and episode.X is not None:
-                if crv and plan is None:
-                    views, plan = generate_observation_views(source.robot, episode.X, episode.depth_scale,
-                                                             source.base_reference, K, episode.observations,
-                                                             attempted_commands)
-                    pool_setup_ms = (perf_counter() - selection_start) * 1000
-                    plan["frozen_after_attempt"] = index
-                    write_json(folder / "acquisition_plan.json", plan)
-                    if len(views) < budget - index:
-                        raise ValueError(f"CRV 2023 生成 {len(views)} 个可达候选，剩余预算为 {budget - index}。"
-                                         f"初始化与筛选结果已保存到 {folder / 'acquisition_plan.json'}。")
-                    source.register_observation_views(views)
-                    episode.pool = {view.id: view for view in views}
-                    selection_start = perf_counter()
-                if variant:
-                    command, decision = select_variant_view(
-                        method, source.robot, episode.pool.values(), episode.observations, episode.X,
-                        episode.depth_scale, source.base_reference, K, seed=args.seed, attempt=index + 1,
-                        plan=plan, attempted_views=attempted_commands, board_pose=episode.Y,
-                        quality_model_path=quality_model_path)
-                    action = command.id
-                    if action not in episode.pool:
-                        source.register_annealed_view(command, method)
-                        episode.pool[action] = command
-                else:
-                    action, decision = select_rgbd_view(episode.pool.values(), episode.observations,
-                                                        episode.X, episode.depth_scale, source.base_reference, K)
+            elif method == "cvg25_nbv" and episode.X is not None:
+                action, decision = select_rgbd_view(episode.pool.values(), episode.observations,
+                                                    episode.X, episode.depth_scale, source.base_reference, K)
             else:
                 action = planned_ids[index]
                 decision = {"selection_phase": "bootstrap" if episode.X is None else "fixed_grid",
@@ -598,16 +563,19 @@ def run(args, camera=None):
             action = next(iter(episode.pool))
         else:
             action = policy(episode.state(), rng)
-        if crv or pose_method:
+        if pose_method:
             planning_ms = (perf_counter() - selection_start) * 1000
-        if crv:
-            attempted_commands.append(episode.pool[action])
         if grid or native or pose_method:
             # Commit the selection before acquiring the chosen image or depth.
             with (folder / "decisions.jsonl").open("a", encoding="utf-8") as log:
                 log.write(json.dumps(dict(decision, attempt=index + 1, view_id=action), allow_nan=False) + "\n")
         row = episode.step(action, dvqf_phase=decision["selection_phase"] if native else None)
-        if crv or pose_method:
+        if online is not None:
+            audit = online.after(online_prediction, row["success"], row["corners"],
+                                 measured_tcp=episode.acquired_views[-1].T_base_gripper)
+            with (folder / "online_quality.jsonl").open("a", encoding="utf-8") as log:
+                log.write(json.dumps(dict(audit, attempt=index + 1, view_id=action), allow_nan=False) + "\n")
+        if pose_method:
             row["planning_ms"] = planning_ms
         if grid or native or pose_method:
             row.update(selection_phase=decision["selection_phase"], predicted_gain=decision.get("predicted_gain"))
@@ -675,17 +643,17 @@ def run(args, camera=None):
                    heldout_rmse_px=last["heldout_rmse_px"], K=K.tolist(),
                    T_gripper_camera=None if episode.X is None else episode.X.tolist(),
                    T_base_board=None if episode.Y is None else episode.Y.tolist())
-    if crv:
-        summary["pool_setup_ms"] = pool_setup_ms
     if pose_method:
         summary.update(observation_model="ChArUco multi-corner PnP", candidate_geometry="multi-orientation arm poses",
                        candidate_count=len(episode.pool) + len(episode.acquired_views))
     if board_variant:
         summary.update(candidate_count=len(BOARD_POOL_IDS), scene_seed=source.seed,
-                       quality_scoring=board_policy in QUALITY_METHODS, board_quality_model_sha256=model_digest,
-                       annealing=board_policy in ANNEAL_METHODS,
-                       annealing_steps=ANNEAL_STEPS if board_policy in ANNEAL_METHODS else 0,
+                       quality_scoring=method in QUALITY_METHODS or online is not None, board_quality_model_sha256=model_digest,
+                       annealing=method in ANNEAL_METHODS,
+                       annealing_steps=ANNEAL_STEPS if method in ANNEAL_METHODS else 0,
                        full_board=False)
+    if online is not None:
+        summary.update(online_quality_rule=online.rule, online_quality_triggered_at=online.triggered_at)
     if native or method == "cvg25_dvqf":
         summary.update(dvqf_upstream="Dec-twinkle/handeye_sim@32d081ca4bbdbd1fd9e0938bda8e6255778a9b96",
                        dvqf_protocol="board-frame mean wrist command" if native else "same TCP grid, CVG25 solver",
@@ -714,7 +682,11 @@ def main():
     parser.add_argument("--progress-json", action="store_true", help="Emit per-frame results for the desktop panel")
     parser.add_argument("--seed", type=int, default=2023)
     parser.add_argument("--scene-seed", type=int, default=2023)
+    parser.add_argument("--online-rule", type=Path, help="Candidate p and r thresholds")
     args = parser.parse_args()
+    if args.online_rule:
+        from experiments.board_factorial.online_quality import load_rule
+        args.online_quality_rule = load_rule(args.online_rule)
     try:
         _, _, solver = resolve_method(args)
     except ValueError as exc:

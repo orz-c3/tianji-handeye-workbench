@@ -2,12 +2,20 @@
 import numpy as np
 
 from handeye.crv_board_pose import _bootstrap, _information, _projection
-from handeye.crv_variants import ANNEAL_METHODS, ANNEAL_STEPS, COOLING, QUALITY_METHODS
 from handeye.cvg25_nbv import PIXEL_SIGMA_PX
 from handeye.policies import Candidate
 from handeye.vision import BOARD_SIZE_M, IMAGE_SIZE, _board
 
 from .pool import BOOTSTRAP_MARGIN_PX, allowed_joints, nominal_margin, plausible_view
+
+
+METHODS = ("crv_board_pose", "crv_board_pose_quality", "crv_board_pose_anneal",
+           "crv_board_pose_quality_anneal")
+QUALITY_METHODS = ("crv_board_pose_quality", "crv_board_pose_quality_anneal")
+ONLINE_METHOD = "crv_board_pose_online_quality_anneal"
+ANNEAL_METHODS = ("crv_board_pose_anneal", "crv_board_pose_quality_anneal", ONLINE_METHOD)
+ANNEAL_STEPS = 32
+COOLING = 0.90
 
 
 def _skew(v):
@@ -19,10 +27,30 @@ def _marginal_logdet(matrices):
     return np.linalg.slogdet(matrices)[1] - np.linalg.slogdet(matrices[..., 6:, 6:])[1]
 
 
+def _corner_weights(support, visible, retained):
+    """Shift per-corner recognition log odds to preserve the frame's predicted corner count."""
+    from scipy.special import expit, logit
+
+    support = np.asarray(support, dtype=float)
+    if support.shape != visible.shape or not np.isfinite(support).all() or np.any((support < 0) | (support > 1)):
+        raise ValueError("Expected one recognition probability per candidate and board corner")
+    odds = logit(np.clip(support, 1e-6, 1 - 1e-6))
+    target = (retained * visible.sum(axis=1))[:, None]
+    low = np.full(target.shape, -48.)
+    high = np.full(target.shape, 48.)
+    for _ in range(28):
+        middle = (low + high) / 2
+        too_low = (expit(odds + middle) * visible).sum(axis=1, keepdims=True) < target
+        low = np.where(too_low, middle, low)
+        high = np.where(too_low, high, middle)
+    return expit(odds + (low + high) / 2) * visible
+
+
 class _Scorer:
-    def __init__(self, observations, X, Y, K, full_board, quality):
+    def __init__(self, observations, X, Y, K, full_board, quality, corner_reliability=None):
         self.X, self.Y, self.K = X, Y, K
         self.full_board, self.quality = full_board, quality
+        self.corner_reliability = corner_reliability
         self.points = _board().getChessboardCorners().astype(float)
         w, h = BOARD_SIZE_M
         self.outline = np.array([[0, 0, 0], [w, 0, 0], [w, h, 0], [0, h, 0]])
@@ -78,7 +106,19 @@ class _Scorer:
             p_valid = retained = np.ones(len(indices))
         else:
             p_valid, retained = self.quality(poses[indices], self.K)
-        gain = 0.5 * (_marginal_logdet(self.history + retained[:, None, None] * added) - self.before)
+        if self.corner_reliability is None:
+            expected = retained[:, None, None] * added
+        else:
+            visible = in_frame[indices]
+            support = self.corner_reliability(poses[indices], self.K)
+            weights = _corner_weights(support, visible, retained)
+            weighted = jac * np.repeat(np.sqrt(weights), 2, axis=1)[:, :, None]
+            expected = weighted.swapaxes(1, 2) @ weighted
+            mean_support = (support * visible).sum(axis=1) / counts[indices]
+            spread = weights.max(axis=1) - np.where(visible, weights, 1.).min(axis=1)
+            for index, mean, delta in zip(indices, mean_support, spread):
+                rows[index].update(marker_support_mean=float(mean), marker_weight_spread=float(delta))
+        gain = 0.5 * (_marginal_logdet(self.history + expected) - self.before)
         for i, probability, fraction, delta in zip(indices, p_valid, retained, gain):
             row = rows[i]
             row["predicted_gain"] = float(probability * delta)
@@ -95,7 +135,8 @@ def _anneal(method, views, rows, best, scorer, robot, attempted, seed, attempt):
     temp = max(current_gain * 0.1, 1e-12)
     rng = np.random.default_rng([seed, attempt, 5107])
     occupied = np.stack([v.q for v in (*views, *attempted)])
-    continuous_id = (100000 if method == "crv2023_anneal" else 200000) + int(scorer.full_board)*10000 + attempt
+    id_base = {"crv_board_pose_anneal": 100000, "crv_board_pose_quality_anneal": 200000, ONLINE_METHOD: 300000}
+    continuous_id = id_base[method] + int(scorer.full_board)*10000 + attempt
     audit = dict(steps=ANNEAL_STEPS, cooling=COOLING, start_view_id=int(winner.id), start_score=current_gain,
                  initial_temperature=temp, seed_components=[seed, attempt, 5107], feasible=0, duplicate=0,
                  outside_workspace=0, ineligible_projection=0, accepted=0, accepted_downhill=0)
@@ -132,10 +173,11 @@ def _anneal(method, views, rows, best, scorer, robot, attempted, seed, attempt):
     return winner, row, audit
 
 
-def choose_variant(method, views, observations, X, Y, K, robot, *, seed, attempt, full_board, attempted, quality=None):
+def choose_variant(method, views, observations, X, Y, K, robot, *, seed, attempt, full_board, attempted,
+                   quality=None, corner_reliability=None):
     """Select an unattempted command using only preceding observations and configured fixture priors."""
     views = sorted(views, key=lambda v: v.id)
-    if method not in ("crv2023", *QUALITY_METHODS, *ANNEAL_METHODS):
+    if method not in (*METHODS, ONLINE_METHOD):
         raise ValueError(f"Unknown CRV variant {method}")
     if not views:
         raise ValueError("No unattempted views")
@@ -149,12 +191,18 @@ def choose_variant(method, views, observations, X, Y, K, robot, *, seed, attempt
         return winner, decision
 
     predictor = None
+    if method == ONLINE_METHOD:
+        if quality is None:
+            raise ValueError("Online selection requires the current episode's quality predictor")
+        predictor = quality
     if method in QUALITY_METHODS:
         if quality is None:
             from .quality import predict
             quality = predict
         predictor = quality
-    scorer = _Scorer(observations, X, Y, K, full_board, predictor)
+    if corner_reliability is not None and predictor is None:
+        raise ValueError("Per-marker recognition requires the frame quality model")
+    scorer = _Scorer(observations, X, Y, K, full_board, predictor, corner_reliability)
     rows = scorer.evaluate(views)
     valid = [(i, row) for i, row in enumerate(rows) if row["predicted_gain"] is not None]
     if not valid:

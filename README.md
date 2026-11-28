@@ -1,22 +1,66 @@
 # 天机 M6 主动手眼标定实验台
 
-## 实验台演示
+**「CRV＋退火＋在线质量评估」** 用天机 M6 的左腕相机拍摄固定 ChArUco 标定板，估计相机相对手腕的安装位姿。每轮从零开始，先用 CRV 的预期信息增益和模拟退火决定下一拍的位置与朝向。算法用本轮已经拍回的图像训练质量模型，预测足够准时自动将它用于选点。首次运行无需准备历史照片。
+
+## 运行一次实验
+
+在 Windows 安装带 Tk 的 Python 3.10 或更新版本。在仓库根目录打开 PowerShell，安装依赖并启动实验台。以后可以直接双击仓库内的 **启动手眼标定.cmd**。
+
+```powershell
+python -m pip install -r requirements.txt
+python -m handeye.gui
+```
+
+1. 将 **主方法** 选为 **「CRV＋退火＋在线质量评估」**。单独运行时将 **副方法** 选为 **「无」**。要看在线评估带来的差异，将副方法选为 **「CRV＋退火（消融）」**。第三、第四方法保持「无」。
+2. **采图方式** 选 **「Isaac 实时采图（每次重新拍摄）」**。此模式使用 Isaac Sim 6.2，默认安装目录为 `D:\Isaac\Sim`，其他位置可通过 `ISAAC_SIM_PATH` 指定。只装了普通 Python 时，选 **「快速针孔仿真」** 即可试跑。
+3. **视点预算** 保留 **48**，点 **「运行实验」**。每种方法各有 48 次拍摄机会，检测失败也占一拍。实验台自动使用阶段五验证的启用门槛。「拍后质量告警」是供操作者查看异常原图的独立选项，可以保持关闭。
+4. 运行结束后，在 **「采图记录与逐步精度」** 逐拍对照两种方法的图像、手腕姿态与误差。点 **「打开实验报告」** 查看汇总。每次实验存入 `results/tianji/paired/` 下的独立目录，各方法的 `curve.csv` 保存逐拍误差，在线方法的 `online_quality.jsonl` 保存拍前预测、实测值和启用拍次。
+
+同一组 48 拍对照也可从命令行启动。将 `isaac-live` 改为 `pinhole` 即可运行针孔仿真。
+
+```powershell
+python -m handeye.paired_experiment --backend isaac-live --methods crv_board_pose_online_quality_anneal crv_board_pose_anneal --budget 48 --seeds 7
+```
+
+## 在线质量评估怎样影响下一拍
+
+`p` 预测从候选视角拍摄时 PnP 成功求出标定板位姿的概率，`r` 预测 PnP 成功时能检出多少比例的预计可见角点。模型开始预测后，每次拍摄前保存模型预测和本轮此前观测的均值。拍后先比较两种预测的平方误差，再用实测结果更新系数。模型成熟度直接用已选视点的照片评估，无需为其他候选额外采图。
+
+`p` 和 `r` 各自在第 4、8、12……个可评分样本上检查。与用此前均值预测相比，模型的累计平均平方误差降幅须 **大于 0.005**，最近 4 个样本的平均降幅也须为正，且样本要覆盖两档标记投影尺寸。`p` 还需至少有两次 PnP 成功和两次失败，`r` 只在成功且能计算角点比例时记分。哪一项先满足条件，哪一项就从下一拍起修正候选得分。回放已保存的在线实验时，实验台采用图库中记录的规则。[默认门槛](handeye/online_quality_default.json) · [在线模型](experiments/board_factorial/online_quality.py) · [候选评分与退火](experiments/board_factorial/policy.py)
+
+## 在线质量评估的开发历史
+
+早期的「CRV＋质量评分＋退火（最终）」使用独立历史图库拟合的固定系数。为支持从第一张照片开始采集，在线版本改用本轮观测训练。开发阶段在原台架、移板、重装相机并降低照明三个 Isaac 工况上运行 18 条「CRV＋退火」主线，扩展首次检查样本数和误差领先幅度后，共闭环比较 42 套 `p`、`r` 门槛组合，按开发结果选定目前的默认值。[开发轮补测报告](benchmarks/tianji/threshold_study/supplement/r_at_selected_start/补测报告.md) · [冻结配置](benchmarks/tianji/threshold_study/supplement/r_at_selected_start/validation_rules.json)
+
+阶段五换用 12 个新种子，在三个工况上得到 36 对独立验证结果，每轮 48 拍。按平移误差 ≤ 0.05 mm 且旋转误差 ≤ 0.01° 计，两组均有 36/36 轮曾达标。基线和在线方法平均分别在第 9.25、7.89 拍首次达标，配对差为 −1.36 拍，95% 区间为 [−3.20, +0.48] 拍，仍包含零。第 48 拍达标轮数分别为 33/36、36/36。实验台通用报告使用 0.5 mm、0.05° 的达标标准，两套精度标准均用于事后统计，采集按设定拍数完成。[逐轮验证结果](benchmarks/tianji/threshold_study/supplement/r_at_selected_start/validation.json) · [各阶段记录](benchmarks/tianji/threshold_study/阶段记录.md)
+
+## 更多实验与实现资料
+
+<details>
+<summary>实验台演示录像</summary>
 
 [![测试 1 录像预览，三种方法并排显示腕部相机图像、机器人位姿和逐拍误差曲线](docs/media/test-1-preview.jpg)](docs/media/test-1.mp4)
 
 [观看《测试 1》完整录像（2 分 42 秒）](docs/media/test-1.mp4)。约在 0:55 进入三种方法的结果回放，可对照同一拍的标定板图像、手腕位姿和精度变化。
 
-## CRV 最终算法与两个消融实验
+</details>
 
-本项目的最终算法采用 **多角点板位姿＋多朝向选点＋质量评分＋模拟退火**，默认关闭整板入镜硬限制。相机可以靠近板边取景。每张有效图像至少提供六个非共线的 ChArUco 角点，由 PnP 估计整块板相对相机的位置和朝向。机器人在初始化时优先绕两个独立方向转动，Park–Martin 用这些相对运动求出手眼外参初值，再用历帧实测角点的重投影误差联合优化相机安装外参和固定板的基座位姿。[板位姿与手眼外参求解](handeye/crv_board_pose.py)
+<details>
+<summary>早期 CRV 固定质量模型、整板入镜与消融实验</summary>
+
+<a name="crv-最终算法与两个消融实验"></a>
+
+### 固定质量模型与两个消融实验
+
+实验台的 **CRV** 使用多角点估计板位姿，并在可同时平移和转动的手腕姿态中选择下一拍。**CRV＋质量评分＋退火（最终）** 在此基础上同时启用质量评分和模拟退火，默认关闭整板入镜硬限制。相机可以靠近板边取景。每张有效图像至少提供六个非共线的 ChArUco 角点，由 PnP 估计整块板相对相机的位置和朝向。机器人在初始化时优先绕两个独立方向转动，Park–Martin 用这些相对运动求出手眼外参初值，再用历帧实测角点的重投影误差联合优化相机安装外参和固定板的基座位姿。[板位姿与手眼外参求解](handeye/crv_board_pose.py)
 
 三个变体共用每轮 192 个包含平移和转动的离散基础候选。基础评分衡量新增可见角点预计能给手眼外参增加多少信息。质量模型用独立历史图像拟合，预测该视点的 PnP 成功概率和成功时可检出的角点比例，据此调整候选得分。模拟退火从当拍得分最高的离散候选出发，对七个关节角做 32 次连续扰动，执行搜索中得分最高的可行姿态。[候选池](experiments/board_factorial/pool.py) · [评分与退火](experiments/board_factorial/policy.py) · [冻结的质量模型](experiments/board_factorial/quality_model.json)
 
-| 用途 | 实验台方法 ID | 质量评分 | 模拟退火 | 48 拍平均平移误差（mm） |
+| 实验台名称 | 方法 ID | 质量评分 | 模拟退火 | 48 拍平均平移误差（mm） |
 | --- | --- | :---: | :---: | ---: |
-| **最终算法** | `crv_board_pose_quality_anneal` | 开 | 开 | 0.02246 |
-| 消融一，衡量退火的贡献 | `crv_board_pose_quality` | 开 | 关 | 0.01928 |
-| 消融二，衡量质量评分的贡献 | `crv_board_pose_anneal` | 关 | 开 | 0.03023 |
+| **CRV＋质量评分＋退火（最终）** | `crv_board_pose_quality_anneal` | 开 | 开 | 0.02246 |
+| CRV＋质量评分（消融） | `crv_board_pose_quality` | 开 | 关 | 0.01928 |
+| CRV＋退火（消融） | `crv_board_pose_anneal` | 关 | 开 | 0.03023 |
 
 表中数值来自原台架八个配对种子，整板硬限制关闭。在这一批数据里，仅质量评分组的平均平移误差最低。下一节给出独立种子、不同场景和更短预算下的复测结果。[八种子消融结果](benchmarks/tianji/board_factorial/实验报告.md)
 
@@ -26,7 +70,7 @@
 python -m handeye.paired_experiment --backend isaac-live --methods crv_board_pose_quality_anneal crv_board_pose_quality crv_board_pose_anneal --budget 24 --seeds 7
 ```
 
-实验台还保留早期的 `crv_board_pose`，使用原有的 48 个离散多朝向候选，可回放早期图库。需要加入“质量和退火都关闭”的同池基线时，采用下节的四策略配对实验，其中四组使用相同的 192 个基础候选。[早期 48 候选的十轮回放](benchmarks/tianji/crv_board_pose/实验报告.md) · [192 候选四策略对照](benchmarks/tianji/board_factorial/实验报告.md)
+实验台的基础方法 **CRV**（`crv_board_pose`）使用 48 个离散多朝向候选。要在相同的 192 个候选上衡量质量评分和退火各自的贡献，可查看四策略配对实验，其中包括同时关闭两项的基线。[基础 CRV 的十轮回放](benchmarks/tianji/crv_board_pose/实验报告.md) · [192 候选四策略对照](benchmarks/tianji/board_factorial/实验报告.md)
 
 ## 整板入镜硬限制有必要吗？
 
@@ -52,19 +96,16 @@ D:\Isaac\Sim\python.bat -m experiments.board_factorial.generalization --output r
 D:\Isaac\Sim\python.bat -m experiments.board_factorial.run --output results/tianji/board_factorial/reproduce
 ```
 
-## 早期 CRV 2023 单板心、固定朝向实验
+## 历史单板心实验记录
 
-实验台可以并列运行原 CRV 2023、只改变质量评分、只加入连续退火搜索、同时加入两项改动。四组从同一批有效初始化观测出发，使用相同的 CVG25 求解器和七维信息模型。点位相同时共用实拍的 RGB-D，同轮用相同的独立测试图评估。[四组实测结果和逐轮达标拍数](benchmarks/tianji/crv2023_ablation/实验报告.md)
+早期实验把固定手腕朝向、观测板心 RGB-D 并估计深度倍率的四个方法记为 `crv2023`、`crv2023_quality`、`crv2023_anneal` 和 `crv2023_quality_anneal`。这四个方法已从实验台和运行入口移除。旧报告保留当时的名称、逐轮精度和入镜审计。复现旧实验时使用提交 `b09c174` 的代码与对应图库。[历史版本](https://github.com/orz-c3/tianji-handeye-workbench/tree/b09c174ebe8ce6e34dddbc4457d2db76377f45b1) · [历史四组配对结果](benchmarks/tianji/crv2023_ablation/实验报告.md)
 
-质量评分以板心角点 ID 17 相邻两枚 ArUco 标记的投影短边、距画面边缘的余量和板的倾角预测有效观测概率。重复成功观测提供二维像素定位协方差。用这份协方差计算成功时的七维信息增益，再乘以有效概率。固定手腕朝向的退火搜索从得分最高的剩余网格点起步，每拍在相同画面和深度范围内尝试 32 次连续扰动，执行遇到的最佳可达位姿。[质量模型与拟合程序](handeye/crv_quality.py) · [搜索和评分实现](handeye/crv_variants.py)
+</details>
 
-```powershell
-python -m handeye.paired_experiment --backend isaac-live --methods crv2023 crv2023_quality crv2023_anneal crv2023_quality_anneal --budget 48 --seeds 151 241 389 503
-```
+<details>
+<summary>DVQF、CVG25 和历史单板心方法的对比实验</summary>
 
-用同一批图复算时，把后端改为 `replay`，用 `--captures` 指定本机该次运行的 `captures` 目录。配对入口使用该批次保存的模型参数，运行目录中的 `curve.csv` 记录各拍规划耗时，`decisions.jsonl` 记录拍前候选收益和退火搜索结果。
-
-## DVQF 与 CVG25 对比怎么跑
+### DVQF 与 CVG25 对比怎么跑
 
 在桌面实验台保留默认的「CVG25（固定网格 RGB-D）」和「信息增益 NBV + CVG25（RGB-D）」，在「第三方法」中选择要对比的 DVQF 模式。
 
@@ -80,9 +121,9 @@ python -m handeye.paired_experiment --backend isaac-live --methods cvg25_grid cv
 python -m handeye.paired_experiment --backend replay --methods cvg25_grid cvg25_nbv cvg25_dvqf --budget 48
 ```
 
-## CRV 2023 与两条 CVG25 基线的实验结果
+## 历史单板心方法与两条 CVG25 基线的实验结果
 
-三种方法共用 CVG25 求解器。CRV 2023 是本台架的 RGB-D 适配。它在初始化时选取三个尽量分散的有效点，随后根据希望板心出现在画面中的位置和深度生成候选拍摄位姿，再用与 NBV + CVG25 相同的七维信息增益选点。
+这项历史对照中的三种方法都使用 CVG25 求解器。其中的单板心方法根据希望板心出现在画面中的位置和深度生成固定朝向的候选位姿，再用七维信息增益选点。
 
 **三轮 Isaac Sim 对比，每种方法每轮 48 拍。** 三轮使用种子 7、19、42，同轮共用独立测试图。表中误差为三轮均值。“持续达标”指从该拍起直到第 48 拍，平移误差始终 ≤ 0.5 mm 且旋转误差始终 ≤ 0.05°。检测失败也占一拍。
 
@@ -90,19 +131,26 @@ python -m handeye.paired_experiment --backend replay --methods cvg25_grid cvg25_
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | CVG25 固定网格 | 0.698 mm | 0.174 mm | 0.0215° | 0.155 px | 28 | 130/144 |
 | 信息增益 NBV + CVG25 | 0.308 mm | 0.174 mm | 0.0215° | 0.155 px | 6 | 130/144 |
-| **CRV 2023** | **0.103 mm** | **0.067 mm** | **0.0081°** | **0.152 px** | **5** | **109/144** |
+| **历史单板心方法** | **0.103 mm** | **0.067 mm** | **0.0081°** | **0.152 px** | **5** | **109/144** |
 
 ![三轮 Isaac Sim 实验中三种方法随累计拍数变化的平移误差、旋转误差和留出重投影 RMSE](benchmarks/tianji/crv2023_trial/48点精度曲线.png)
 
-**实验台单轮复跑。** 另用种子 7 重新采图后，CRV 2023 的第 48 拍结果为 **0.082 mm、0.008°、0.143 px**（平移、旋转、留出重投影 RMSE），两条网格基线均为 **0.196 mm、0.025°、0.163 px**。在实验台点「打开实验报告」→「完成 48 次拍摄后的精度」，可以查看本次运行的终值。回放界面点击第 k 拍，底栏显示截至该拍的累计标定精度。[逐轮结果与复现命令](benchmarks/tianji/crv2023_trial/实验报告.md)
+另一次历史复测使用种子 7，单板心方法的第 48 拍结果为 **0.082 mm、0.008°、0.143 px**（平移、旋转、留出重投影 RMSE），两条网格基线均为 **0.196 mm、0.025°、0.163 px**。[逐轮结果与历史版本复现命令](benchmarks/tianji/crv2023_trial/实验报告.md)
 
-## 启动实验台
+</details>
+
+<details>
+<summary>其他实验台功能、回放与结果文件</summary>
+
+### 运行默认的 CVG25 对照
 
 双击桌面的 **天机手眼标定实验台**，或双击本目录的 **启动手眼标定.cmd**。默认主方法是固定网格 CVG25，副方法是 NBV + CVG25，采图方式是 Isaac 实时采图。点一次 **运行实验**，两种方法就在同一组观测上各完成一次实验。只跑一种方法时，副方法选 **无（仅运行主方法）**。
 
-要做三方法对比，保留默认两种方法，在第三个方法下拉框选择 **CRV 2023**。三组共用每轮的首拍和独立测试图，训练图按各自选择的位置采集。 [三种方法的 48 拍实测报告](benchmarks/tianji/crv2023_trial/实验报告.md)
+要同时比较两种默认方法与多角点方法，可在第三个方法下拉框选择 **CRV**。三组共用每轮的独立测试图，训练图按各方法选择的手腕位姿采集。
 
 **视点预算** 可填 1–48，默认 48，表示每种方法可尝试的拍摄次数。检测失败也占一拍，6 个独立测试视点另计。预算小到无法标定时，报告仍保存已采记录，误差字段留空。
+
+**拍后质量告警** 默认关闭。在「视点预算」旁勾选后再运行，实验台会检查每拍腕部图像中 ArUco 码块的黑白对比度和边缘清晰度。出现异常时可点「查看此拍原图」，检查是否失焦、拖影或缺墨。无法求出板位姿或缺少可评分码块时显示「无法评估」。实验继续选点和标定，是否重拍由操作者决定。实验结束后，在「采图记录与逐步精度」的「拍后检查」列选择一拍，可看原图和具体原因。命令行运行配对实验时加 `--quality-alarm` 可启用同一选项。[告警规则与验证结果](benchmarks/tianji/marker_quality_stress/实验报告.md)
 
 ## 算法动态对比图
 
@@ -191,7 +239,12 @@ python -m handeye.paired_experiment --backend replay --methods cvg25_grid cvg25_
 - 在 Isaac Sim 里打开 `Tianji/HandEye_Lab.usda` 可查看完整标定场景。自由视角为 **Perspective**，按住 **Alt + 鼠标左键** 拖动可环绕，中键拖动可平移，滚轮缩放。选中 Stage 中的机器人再按 **F** 可对焦。选择 **WristCamera** 可查看传感器视线。
 - 标定台采用左腕相机和固定标定板。每次采图由程序把机械臂设置到目标关节角。底座和支架固定，右臂停放，场景中的机器人采用运动学定位。候选点检查关节范围、工作区和标定板可见范围，视点之间直接切换。研究对象是选点和标定精度，路径规划、接触动力学和电机控制需用相应实验另行验证。
 
-## 写自己的选点函数
+</details>
+
+<details>
+<summary>添加选点方法、坐标约定、文献与训练接口</summary>
+
+### 写自己的选点函数
 
 编辑根目录中的 **my_policy.py**，入口为 `select_next(state, rng)`。返回 `state.candidates` 中某个视点的整数 `id`。在「实验方法」中选择「我的选点策略」后，运行时会使用保存后的代码。文件初始调用可运行的信息增益基线。
 
@@ -219,18 +272,18 @@ python -m handeye.paired_experiment --backend replay --methods cvg25_grid cvg25_
 | 信息增益（NBV） | 初始采图后，根据当前估计给剩余视点打分，逐次选择下一张的位置 | RGB 角点估计板位姿，Park–Martin 结合多次 TCP 运动求解 |
 | CVG25（固定网格 RGB-D） | 拍摄前确定笛卡尔网格与工具朝向，按预排顺序拍完全部位置 | 从中心像素和同步轴向深度恢复三维点，结合已知基座参考点及 TCP 位姿配准，估计外参和深度倍率 |
 | 信息增益 NBV + CVG25（RGB-D） | 共用固定组的起始顺序，取得初始解后按 RGB-D 联合信息增益逐点决定下一张，在同一网格内拍完 | 与固定组共用 CVG25 的中心角点检测、Nelder–Mead 深度倍率搜索和 SVD 三维配准 |
-| CRV 2023（本台架 RGB-D 适配） | 首拍 1000，再选长基线和大三角形。首次可解后由期望板心像素与深度生成一批可达固定朝向 TCP 位姿，逐拍在这批候选中选信息增益最高者 | 与前两组共用 CVG25 求解器，与 NBV + CVG25 共用七维评分 |
-| CRV 多角点板位姿＋多朝向（早期基线） | 在 48 个可平移、可转动的手腕姿态中，按可见角点的信息增益选点 | 多角点 PnP、Park–Martin 初值、联合重投影优化 |
-| CRV 多角点板位姿＋多朝向（最终算法与两个消融） | 共用 192 个离散基础候选。最终版用质量评分和连续退火，两个消融分别单用质量评分或退火。三者默认关闭整板硬限制 | 三者共用多角点 PnP、Park–Martin 初值和联合重投影优化 |
+| CRV | 在 48 个包含平移和转动的手腕姿态中，按可见角点的预期信息增益选择下一拍 | 多角点 PnP、Park–Martin 初值、联合重投影优化 |
+| CRV＋退火＋在线质量评估 | 从 192 个基础候选和连续退火提议中选点，按本轮实拍结果更新 `p`、`r`，并按各自门槛启用 | 与基础 CRV 共用多角点板位姿求解和联合重投影优化 |
+| CRV＋质量评分（消融）、CRV＋退火（消融）、CRV＋质量评分＋退火（最终） | 共用 192 个多朝向基础候选，按所选配置启用质量评分、退火或两者。三者默认关闭整板硬限制 | 与基础 CRV 共用多角点板位姿求解和联合重投影优化 |
 | DVQF（板系多朝向） | 从指定起姿和绕腕部两轴的转动初始化。取得至少五帧有效观测后，从四层板系候选中评分选点，执行历史帧预测出的平均手腕位姿 | 同步 TCP 与每帧板位姿，双四元数求手眼初值，再最小化板上各角点在基座系中的跨帧偏差 |
 | DVQF 评分 + CVG25（固定网格） | 同一初始化后，将剩余网格位姿转换到板系，用 DVQF 评分决定下一个网格编号 | 复用网格图、中心角点和 CVG25 求解器 |
 
 <details>
-<summary>CRV 2023 的输入、选点和反馈</summary>
+<summary>CRV 的输入、选点和反馈</summary>
 
-1. **从首拍到初值。** 首个有效观测确定后，选距它最远的剩余固定网格位置。取得第二个有效观测后，选到两点连线的垂距最大的位置。检测失败消耗预算，已尝试位置被移除。输入为网格指令、已采有效 TCP 位姿和已知板心基座坐标。得到至少三组非共线点对后，用它们估计相机到 TCP 的安装关系和深度倍率。
-2. **从画面到手腕。** 以首个有效观测的校正轴向深度为基准，取 0.8、1.0、1.2 倍的三层，限制在 0.26–0.90 m 并合并重合层。每层在画面中布置横向 7、纵向 5 个板心目标，每边预留两个方格投影宽度加 8 px。内参把目标像素和校正深度还原成相机系点。结合初始手眼外参、固定 TCP 朝向和已知板心基座坐标，反算每个目标的 TCP 平移指令。剔除重复位置及逆运动学无解的位置后冻结清单。
-3. **从候选到下一拍。** 每拍用最新估计给剩余候选计算七维信息增益，执行选中的指令、拍摄并更新估计。可在该轮的 `acquisition_plan.json` 核对目标像素、深度、可达性与关节指令，在 `decisions.jsonl` 核对每拍选择。原论文使用手眼与板位姿的十二维模型。这里的初始化、候选生成和七维 RGB-D 模型属于天机实验台适配。[候选生成](handeye/crv2023.py) · [信息增益](handeye/cvg25_nbv.py)
+1. **拍摄和求解。** 每拍记录手腕位姿和图像中可见的 ChArUco 角点。用板上已知三维角点与实测像素求板相对相机的位姿，再结合多拍手腕运动求手眼初值。联合优化两组位姿时，残差来自实测角点的重投影误差。
+2. **生成候选。** 每个候选包含机械臂关节角及对应的手腕位置和朝向。基础 CRV 使用 48 个候选，两个消融和最终版使用 192 个候选。初始选点优先取得平移基线和不同转轴的手腕运动。
+3. **选择下一拍。** 取得外参和板位姿初值后，对各候选预测可见角点，按手眼外参的预期信息增益打分。质量模型修正候选得分，退火从最佳离散候选继续搜索连续姿态。执行选定的位姿，采图并更新估计。[基础 CRV](handeye/crv_board_pose.py) · [变体评分与退火](experiments/board_factorial/policy.py)
 
 </details>
 
@@ -247,14 +300,14 @@ CVG25 的外参求解沿用上游的眼在手 RGB-D 配准流程。Nelder–Mead
 ### 三种数据来源
 
 - **Isaac 回放** 随方法自动选用相应的整机图库。两种 CVG25 方法共用网格图库，候选池与测试视点独立。配对图库清单记录了本次采集的测试视点。选中一个训练位置后才读取其 RGB-D。原有纯 RGB 数据集仍可显式指定给 Park–Martin。
-- **Isaac 实时采图** 渲染本轮新图。小预算、单方法和跨候选集合对比按方法实际选中的点拍摄，同一轮重复选中同一位置可共享第一次拍到的观测。只运行两条原网格基线且均取满 48 点时，沿用完整网格配对采集流程。加入 CRV 2023 时，同轮按实际指令采集，训练图与留出图分别保存。CVG25 读取同步 RGB 和以米为单位的轴向深度。
+- **Isaac 实时采图** 渲染本轮新图。小预算、单方法和跨候选集合对比按方法实际选中的点拍摄，同一轮重复选中同一位置可共享第一次拍到的观测。只运行两条原网格基线且均取满 48 点时，沿用完整网格配对采集流程。训练图与留出图分别保存。CVG25 读取同步 RGB 和以米为单位的轴向深度。
 - **快速针孔仿真** 通过 URDF 正运动学和已知几何生成带像素噪声、亮度变化和模糊的板面图像。CVG25 模式下的深度来自像素射线与有限板面的交点。这个渲染器只绘制板面。
 
-命令行在本目录运行。配对入口的默认采图方式与桌面一致。底层单方法入口 `handeye.experiment` 的 `auto` 会按方法选择 `datasets/tianji_full_body_rgbd` 或 `datasets/tianji_cvg25_grid_rgbd`，缺少清单时使用针孔仿真。CRV 2023 的单方法 auto 模式在未指定图库时使用针孔仿真。要复算其动态视点，可在配对入口选择含该方法的实时采图记录。
+命令行在本目录运行。配对入口的默认采图方式与桌面一致。复算 CRV 的选点时，使用该方法采集的图库。基础 CRV 的图库记录 48 个候选指令，两个消融和最终版的图库记录 192 个候选及实际采到的图像。
 
 ```powershell
 python -m handeye.paired_experiment --backend isaac-live
-python -m handeye.paired_experiment --backend isaac-live --methods cvg25_grid cvg25_nbv crv2023 --budget 48 --seeds 7 19 42
+python -m handeye.paired_experiment --backend isaac-live --methods cvg25_grid cvg25_nbv crv_board_pose --budget 48 --seeds 7 19 42
 python -m handeye.paired_experiment --backend replay
 python -m handeye.paired_experiment --methods cvg25_grid cvg25_nbv --budget 12 --backend replay
 python -m handeye.paired_experiment --methods random --budget 8 --backend pinhole
@@ -285,7 +338,7 @@ CVG25 的 `images/depth_*.npy` 是与 RGB 图同分辨率的原始轴向深度�
 
 | 文献 | 在本实验台可改的部分 |
 | --- | --- |
-| CRV 2023，*Next-Best-View Selection for Robot Eye-in-Hand Calibration* | 论文按手眼和板位姿的 12 维联合熵降选点。早期 RGB-D 适配计算手眼外参与深度倍率的 7 维联合熵降。多角点、多朝向版本由角点投影建立 12 维信息矩阵，消去未知板位姿后按手眼外参的预期信息增益选点，最终算法还加入质量评分和连续退火。[论文](https://doi.org/10.1109/CRV60082.2023.00028) |
+| CRV 2023，*Next-Best-View Selection for Robot Eye-in-Hand Calibration* | 论文用多个特征点估计手眼外参和板位姿，从给定的机器人候选姿态中选取 12 维联合熵降最大的一拍。实机采集采用多处观察位置，末端始终指向工作站中心，并固定画面内滚转。本项目的 CRV 用 ChArUco 角点建立 12 维信息矩阵，消去未知板位姿后按手眼外参的预期信息增益选点。最终版还加入质量评分和连续退火。[论文全文，算法 1 与实机实验](https://arxiv.org/pdf/2303.06766) |
 | *The Visual Computer* 2023，*Active hand-eye calibration via online accuracy-driven next-best-view selection* | `dvqf` 移植作者实机 RGB-D 入口的评分和平均手腕指令，并适配天机的初始化、ChArUco 和求解。`cvg25_dvqf` 把同一评分用于固定网格三方对照。[作者代码](https://github.com/Dec-twinkle/handeye_sim/blob/32d081ca4bbdbd1fd9e0938bda8e6255778a9b96/auto/auto_handeye_real_world_depth2.py) · [DOI](https://doi.org/10.1007/s00371-021-02336-7) |
 | *Advanced Engineering Informatics* 2025，*A data-efficient and general-purpose hand–eye calibration method for robotic systems using next best view* | 使用相同初始化、留出视点和采图预算对比数据效率，按累计帧数绘制精度曲线。论文对应的方法可作为独立策略加入。[DOI](https://doi.org/10.1016/j.aei.2025.103432) |
 | *Industrial Robot* 2026，*NBP-CalibDRL* | 论文包含聚类初始化、DRL 视距调整与价值学习。这里提供固定候选池的离散选点环境和动作掩码；选择动作可以改变相机位置、朝向和距板距离。精确复现其动作定义、网络和训练流程属于后续算法工作。期刊卷期为 2026 年，在线发表于 2025 年。[DOI](https://doi.org/10.1108/IR-12-2024-0556) |
@@ -306,3 +359,5 @@ while not done:
     obs, reward, terminated, truncated, info = env.step(view_id)
     done = terminated or truncated
 ```
+
+</details>

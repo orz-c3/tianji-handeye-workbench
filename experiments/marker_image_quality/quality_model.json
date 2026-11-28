@@ -1,0 +1,301 @@
+{
+  "features": [
+    "contrast",
+    "transition_sharpness",
+    "weak_payload_margin",
+    "payload_mismatch_fraction"
+  ],
+  "mean": [
+    0.6897858306868518,
+    0.3957056164980728,
+    0.4507777984352256,
+    8.363703661522692e-05
+  ],
+  "scale": [
+    0.044698909623432,
+    0.052066380483534194,
+    0.03969527301863395,
+    0.01
+  ],
+  "intercept": -0.007298859960122903,
+  "coefficients": [
+    -0.07051385098269465,
+    0.03834382730685586,
+    -0.06883711820481708,
+    0.14351042623456192
+  ],
+  "reference_radial_mse_px2": 0.023389831323510687,
+  "weight_bounds": [
+    0.25,
+    4.0
+  ],
+  "ridge": 0.01,
+  "sources": [
+    "datasets/tianji_method_comparison",
+    "results/tianji/paired/20261126_180721_016274/captures",
+    "results/tianji/paired/20261127_094956_001707/captures"
+  ],
+  "training_seeds": [
+    7,
+    19,
+    42,
+    71,
+    101,
+    137,
+    151,
+    241,
+    256
+  ],
+  "validation_seeds": [
+    389,
+    401,
+    503,
+    731,
+    2023
+  ],
+  "all_image_counts_by_seed": {
+    "101": {
+      "images": 192,
+      "decoded_markers": 3261,
+      "payload_bit_mismatches": 25,
+      "markers_with_bit_mismatch": 23,
+      "measured_corners": 4229
+    },
+    "137": {
+      "images": 192,
+      "decoded_markers": 3465,
+      "payload_bit_mismatches": 11,
+      "markers_with_bit_mismatch": 10,
+      "measured_corners": 4455
+    },
+    "19": {
+      "images": 192,
+      "decoded_markers": 3299,
+      "payload_bit_mismatches": 22,
+      "markers_with_bit_mismatch": 20,
+      "measured_corners": 4278
+    },
+    "2023": {
+      "images": 192,
+      "decoded_markers": 3307,
+      "payload_bit_mismatches": 20,
+      "markers_with_bit_mismatch": 16,
+      "measured_corners": 4247
+    },
+    "256": {
+      "images": 192,
+      "decoded_markers": 3281,
+      "payload_bit_mismatches": 13,
+      "markers_with_bit_mismatch": 11,
+      "measured_corners": 4272
+    },
+    "401": {
+      "images": 192,
+      "decoded_markers": 3430,
+      "payload_bit_mismatches": 16,
+      "markers_with_bit_mismatch": 16,
+      "measured_corners": 4369
+    },
+    "42": {
+      "images": 192,
+      "decoded_markers": 3255,
+      "payload_bit_mismatches": 13,
+      "markers_with_bit_mismatch": 12,
+      "measured_corners": 4163
+    },
+    "7": {
+      "images": 192,
+      "decoded_markers": 3375,
+      "payload_bit_mismatches": 16,
+      "markers_with_bit_mismatch": 15,
+      "measured_corners": 4377
+    },
+    "71": {
+      "images": 192,
+      "decoded_markers": 3310,
+      "payload_bit_mismatches": 16,
+      "markers_with_bit_mismatch": 15,
+      "measured_corners": 4126
+    },
+    "731": {
+      "images": 192,
+      "decoded_markers": 3319,
+      "payload_bit_mismatches": 11,
+      "markers_with_bit_mismatch": 10,
+      "measured_corners": 4204
+    },
+    "151": {
+      "images": 118,
+      "decoded_markers": 1969,
+      "payload_bit_mismatches": 0,
+      "markers_with_bit_mismatch": 0,
+      "measured_corners": 2532
+    },
+    "241": {
+      "images": 126,
+      "decoded_markers": 2086,
+      "payload_bit_mismatches": 0,
+      "markers_with_bit_mismatch": 0,
+      "measured_corners": 2690
+    },
+    "389": {
+      "images": 117,
+      "decoded_markers": 1907,
+      "payload_bit_mismatches": 0,
+      "markers_with_bit_mismatch": 0,
+      "measured_corners": 2407
+    },
+    "503": {
+      "images": 119,
+      "decoded_markers": 2004,
+      "payload_bit_mismatches": 1,
+      "markers_with_bit_mismatch": 1,
+      "measured_corners": 2563
+    }
+  },
+  "label": "squared radial deviation from projection of simulator truth and wrist pose",
+  "rotation_sanity_cases": 96,
+  "opencv": "4.14.0",
+  "training": {
+    "corners": 35122,
+    "measured": 35122,
+    "nll": -2.763337214847232,
+    "constant_nll": -2.75545390989086,
+    "weight_min": 0.38106932672566807,
+    "weight_max": 1.2408970764789362,
+    "weight_p05_p50_p95": [
+      0.8245945812559615,
+      1.0292078958176663,
+      1.1239059539140666
+    ],
+    "weight_vs_error_spearman": -6.955588750195721e-05,
+    "rms_by_increasing_weight_quartile_px": [
+      0.16067430206254404,
+      0.14913440365402705,
+      0.1503253821463581,
+      0.1513411958558878
+    ]
+  },
+  "validation": {
+    "corners": 17790,
+    "measured": 17790,
+    "nll": -2.785897351913834,
+    "constant_nll": -2.784582953932252,
+    "weight_min": 0.35873854704322405,
+    "weight_max": 1.2371178712283344,
+    "weight_p05_p50_p95": [
+      0.8238622396319484,
+      1.021248753756581,
+      1.1186337811587324
+    ],
+    "weight_vs_error_spearman": 0.0029653327791672583,
+    "rms_by_increasing_weight_quartile_px": [
+      0.15289222169600267,
+      0.1483930297714378,
+      0.1494528627764751,
+      0.1519912999595261
+    ]
+  },
+  "validation_by_seed": {
+    "389": {
+      "corners": 2407,
+      "measured": 2407,
+      "nll": -2.8392421491796926,
+      "constant_nll": -2.8513520701051736,
+      "weight_min": 0.7091172311744153,
+      "weight_max": 1.1568539954838932,
+      "weight_p05_p50_p95": [
+        0.8346784250027692,
+        0.9859407039470278,
+        1.0845510398188662
+      ],
+      "weight_vs_error_spearman": 0.056491513377776914,
+      "rms_by_increasing_weight_quartile_px": [
+        0.13382769646270914,
+        0.14403362074145384,
+        0.1506892039790005,
+        0.15240683247800854
+      ]
+    },
+    "401": {
+      "corners": 4369,
+      "measured": 4369,
+      "nll": -2.7634703665566525,
+      "constant_nll": -2.761252511363493,
+      "weight_min": 0.41202916534472567,
+      "weight_max": 1.2371178712283344,
+      "weight_p05_p50_p95": [
+        0.7966503861529938,
+        1.0327333598997988,
+        1.1248058056845787
+      ],
+      "weight_vs_error_spearman": -0.014526835715502173,
+      "rms_by_increasing_weight_quartile_px": [
+        0.15969803187075388,
+        0.14672725229689823,
+        0.15101170149235832,
+        0.1522428006658929
+      ]
+    },
+    "503": {
+      "corners": 2563,
+      "measured": 2563,
+      "nll": -2.8415503352941096,
+      "constant_nll": -2.8526806771133004,
+      "weight_min": 0.7093969376991339,
+      "weight_max": 1.1753109858707116,
+      "weight_p05_p50_p95": [
+        0.8429397650646292,
+        0.9945632156169237,
+        1.0947318291666117
+      ],
+      "weight_vs_error_spearman": 0.07201628705370584,
+      "rms_by_increasing_weight_quartile_px": [
+        0.13537861041194865,
+        0.1451537740196046,
+        0.1461280964315144,
+        0.15400163996946567
+      ]
+    },
+    "731": {
+      "corners": 4204,
+      "measured": 4204,
+      "nll": -2.769333592613681,
+      "constant_nll": -2.7608050370799515,
+      "weight_min": 0.4093661402467091,
+      "weight_max": 1.198237289052506,
+      "weight_p05_p50_p95": [
+        0.816627655472605,
+        1.038061529276315,
+        1.125705876560245
+      ],
+      "weight_vs_error_spearman": -0.013946066230833859,
+      "rms_by_increasing_weight_quartile_px": [
+        0.16178803732718408,
+        0.14762614042419275,
+        0.14947425122527497,
+        0.15082201200947537
+      ]
+    },
+    "2023": {
+      "corners": 4247,
+      "measured": 4247,
+      "nll": -2.761545578827138,
+      "constant_nll": -2.753183222095362,
+      "weight_min": 0.35873854704322405,
+      "weight_max": 1.1947572321234219,
+      "weight_p05_p50_p95": [
+        0.8245271494894211,
+        1.037136415440804,
+        1.1256821199157323
+      ],
+      "weight_vs_error_spearman": -0.028163614797991815,
+      "rms_by_increasing_weight_quartile_px": [
+        0.1602398498506766,
+        0.1483475005090654,
+        0.15197381586041203,
+        0.15162952596032148
+      ]
+    }
+  }
+}

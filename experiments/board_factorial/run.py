@@ -14,12 +14,11 @@ from handeye.kinematics import RobotModel, URDF_SHA256
 from handeye.model_geometry import APPEARANCE_PATH
 from handeye.policies import Candidate
 from handeye.vision import BOARD_SIZE_M, IMAGE_SIZE, K, cv2, detect_corners, pose_error
-from .policy import choose_variant
+from .policy import METHODS, choose_variant
 from .pool import build_pool
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
-METHODS = ("crv2023", "crv2023_quality", "crv2023_anneal", "crv2023_quality_anneal")
 CENTER = ROOT / "benchmarks/tianji/crv_full_board_replication/paired_metrics.json"
 
 
@@ -102,14 +101,16 @@ class SharedCamera:
         return image, replace(view, T_base_gripper=actual)
 
 
-def run_cell(robot, camera, seed, method, enabled, test, held_hash, truth, board, budget, destination):
-    episode = Episode(camera, budget, seed, "board_reprojection")
+def run_cell(robot, camera, seed, method, enabled, test, held_hash, truth, board, budget, destination,
+             *, corner_reliability=None, arm=None, observed_corner_weights=None):
+    episode = Episode(camera, budget, seed, "board_reprojection", observed_corner_weights=observed_corner_weights)
     camera.keys.clear()
     audit = []
+    scoring_options = {} if corner_reliability is None else {"corner_reliability": corner_reliability}
     for attempt in range(1, budget + 1):
         command, decision = choose_variant(method, episode.pool.values(), episode.observations, episode.X,
                                            episode.Y, K, robot, seed=seed, attempt=attempt, full_board=enabled,
-                                           attempted=episode.acquired_views)
+                                           attempted=episode.acquired_views, **scoring_options)
         episode.pool[command.id] = command
         episode.step(command.id)
         audit.append({k: v for k, v in decision.items() if k != "candidate_scores"})
@@ -127,9 +128,12 @@ def run_cell(robot, camera, seed, method, enabled, test, held_hash, truth, board
                          rotation_deg=r, heldout_rmse_px=e))
     if len(set(camera.keys)) != budget:
         raise ValueError("Repeated training command")
-    write(destination, dict(method=method, full_board=enabled, seed=seed, rows=rows,
-                            heldout_ids=camera.fixed_test_ids, usable_holdout_ids=[o.view.id for o in test],
-                            holdout_sha256=held_hash))
+    result = dict(method=method, full_board=enabled, seed=seed, rows=rows,
+                  heldout_ids=camera.fixed_test_ids, usable_holdout_ids=[o.view.id for o in test],
+                  holdout_sha256=held_hash)
+    if arm is not None:
+        result["arm"] = arm
+    write(destination, result)
 
 
 def main():

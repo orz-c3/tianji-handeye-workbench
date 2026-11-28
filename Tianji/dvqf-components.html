@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>天机手眼标定 · DVQF 对比流程</title>
+  <style>
+    :root {color-scheme: light; color: #192e36; background: #f7f8f6; font-family: "Source Sans 3","Microsoft YaHei",sans-serif; line-height: 1.55}
+    * {box-sizing: border-box}
+    body {max-width: 1230px; margin: auto; padding: 26px clamp(14px,3vw,36px) 40px}
+    h1,h2,h3,p {margin: 0}
+    h1 {font-size: clamp(24px,3.6vw,39px); line-height: 1.2; margin-bottom: 12px}
+    h2 {font-size: 19px}
+    h3 {font-size: 16px}
+    button,a {font: inherit}
+    button {cursor: pointer}
+    button:focus-visible,a:focus-visible {outline: 3px solid #02729c; outline-offset: 3px}
+    .mode-switch,.chain {display: flex; gap: 6px; flex-wrap: wrap; align-items: center}
+    .mode-switch {margin: 18px 0 8px}
+    button {border: 1px solid #a9babe; color: #233e47; border-radius: 5px; background: #fff; padding: 5px 10px}
+    button:hover {background: #edf4f4}
+    button[aria-pressed="true"] {background: #174e60; border-color: #174e60; color: white}
+    .hint, .step-caption {color: #425c65; font-size: 14px}
+    #flow {display: grid; gap: 14px; margin: 18px 0}
+    .stage, .lane, .detail {border: 1px solid #c7d3d2; border-radius: 8px; background: #fff}
+    .stage, .detail {padding: 13px 16px}
+    .stage .chain {margin-top: 8px}
+    .lanes {display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px}
+    .lane {padding: 11px 14px 14px; border-top: 4px solid var(--accent)}
+    .lane p {margin: 3px 0 10px}
+    .lane .chain {align-items: start; flex-direction: column}
+    .lane .arrow {margin: -4px 0 -4px 12px}
+    .arrow {color: #677c82; line-height: 1;font-size: 18px}
+    .lane button[aria-pressed="true"] {background: var(--accent); border-color: var(--accent)}
+    .detail {border-left: 5px solid #17657b; background: #eef5f4; overflow-wrap: anywhere}
+    .detail h2 {margin-bottom: 7px}
+    dl {display: grid; grid-template-columns: max-content 1fr; gap: 5px 14px; margin: 10px 0}
+    dt {color: #435e66; font-weight: 600} dd {margin: 0}
+    .detail nav {margin-top: 9px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px}
+    a {color: #075d75}
+    @media(max-width: 760px) {.lanes {grid-template-columns: 1fr}.lane .chain {align-items: center; flex-direction: row}.lane .arrow {margin: 0}.lane .arrow::before {content:"→"}.lane .arrow {font-size: 0}.lane .arrow::before {font-size: 18px}}
+    @media(max-width: 420px) {body {padding: 16px 10px 24px}.stage,.lane,.detail {padding: 10px}.mode-switch button {padding: 5px 8px}.detail dl {grid-template-columns: 1fr; gap: 2px}.detail dd {margin: 0 0 4px}}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>三种方法怎样决定下一拍？</h1>
+    <div class="mode-switch" role="group" aria-label="选择实验">
+      <button type="button" data-mode="native">原生 DVQF 与两种基线</button>
+      <button type="button" data-mode="grid">同网格选点对照</button>
+    </div>
+    <p id="intro"></p>
+  </header>
+  <main>
+    <div id="flow" aria-label="已实现的实验流程"></div>
+    <section class="detail" id="detail" aria-labelledby="node-title" tabindex="-1">
+      <div aria-live="polite" aria-atomic="true">
+        <h2 id="node-title"></h2>
+        <p id="work"></p>
+        <dl><dt>输入来自</dt><dd id="input"></dd><dt>输出</dt><dd id="output"></dd><dt>实现</dt><dd><a id="source"></a></dd></dl>
+      </div>
+      <nav id="next" aria-label="后续组件"></nav>
+    </section>
+  </main>
+  <script>
+    const nodes = {
+      setup: {
+        title:"共用实验设置", input:"天机机械臂、腕部相机、同一块 ChArUco 标定板、相机内参和每种方法的拍摄预算。",
+        work:"每一拍先记录所选目标，再读取该目标的图像与机器人位姿。采集失败同样占一拍，下一轮用截至当时的有效观测决策。",
+        output:"各方法的采集循环。在相同轮次预留相同的独立测试视点。", source:"experiment.py", next:["grid","seed"]},
+      grid: {
+        title:"生成 48 个网格 TCP", input:"机器人基座坐标系的 x、y、z 范围和预设的固定手腕朝向。",
+        work:"沿三个方向各取 4、4、3 个位置。每个位置都求天机逆运动学，得到已知的关节配置及手腕目标。编号 1000 至 1047。",
+        output:"可直接给机械臂执行的 48 个 TCP 位姿。", source:"cvg25_views.py", next:["start"]},
+      start: {
+        title:"按预排编号取得初值", input:"相同预排顺序、实测手腕位姿、RGB-D 图像，以及已知的基座系板心坐标。",
+        work:"在图像中取板心像素及对应深度。获得足够的非共线三维点对后，CVG25 估计相机到手腕的安装变换 X 与深度倍率 s。",
+        output:"三维点对历史、初始 X 和 s。有解后进入各自的选点策略。", source:"experiment.py", next:["fixed","gain","convert"]},
+      fixed: {
+        title:"读取预排的下一编号", input:"预先生成的网格顺序和已尝试拍数。",
+        work:"按采集计划取这一拍的编号。预算为 48 时，从 1000 到 1047 逐点遍历。",
+        output:"下一格点的原始 TCP 命令。", source:"cvg25_views.py", next:["capture"]},
+      gain: {
+        title:"选预计熵降最大的编号", input:"历史有效观测、当前 X 与深度倍率、已知板心的基座系坐标，以及剩余格点。",
+        work:"逐点预测板心的像素及原始轴向深度，对三维平移、三维转动与对数深度倍率求雅可比。用历史与候选的 Fisher 信息矩阵计算七个参数的预期联合熵降。",
+        output:"对预测可见的格点按熵降选出的编号，分数单位为 nat。信息矩阵秩不足或没有可评分格点时取首个剩余编号。", source:"cvg25_nbv.py", next:["capture"]},
+      convert: {
+        title:"把原网格换算到板系", input:"格点手腕位姿 G、当前外参 X、训练帧估出的板在基座中的位姿 Y，以及历史 PnP 板位姿。",
+        work:"按当前外参检查板心是否落入视野，对每个可见格点构造 A = (G X)⁻¹ Y。这里的 A 将板上点变换到候选相机坐标系。",
+        output:"格点编号及其板到候选相机的变换 A。有效历史板位姿不足两帧或无候选可评分时取首个剩余编号。", source:"dvqf_grid.py", next:["spreadGrid"]},
+      spreadGrid: {
+        title:"用手腕预测的分散度评分", input:"每个 A、同一个当前外参 X，以及每个有效历史帧的实测手腕位姿 Gᵢ 和板位姿 Cᵢ。",
+        work:"将各帧代入 Gᵢ X Cᵢ A⁻¹ X⁻¹，分别预测到达同一候选所需的手腕位姿。对预测值计算分散度，再施加历史近邻惩罚。这个分数衡量历史帧对同一目标的分歧。",
+        output:"各个剩余可见格点的 DVQF 分数与最高分编号。评分细节见“分散度与近邻惩罚”。", source:"dvqf_grid.py", next:["formula","keep"]},
+      keep: {
+        title:"执行所选原网格 TCP", input:"DVQF 选出的格点编号。",
+        work:"通过编号读取预先验证过的 TCP 与关节角。这样，同一轮和同一编号在三种策略中对应同一幅 RGB-D。",
+        output:"按原网格编号执行的 TCP 命令。", source:"dvqf_grid.py", next:["capture"]},
+      capture: {
+        title:"采 RGB-D，取板心", input:"所选的网格 TCP 命令、同步 RGB 和轴向深度。",
+        work:"检测 ChArUco 中心角点 ID 17，取其深度，记录实测手腕位姿。另以角点运行 PnP，供板位姿估计与重投影评估，网格 DVQF 还把它用于下一拍打分。",
+        output:"一个有效的三维点对，或该拍失败原因。", source:"experiment.py", next:["cvg"]},
+      cvg: {
+        title:"用 CVG25 更新外参", input:"所有有效帧的板心像素、深度、手腕位姿，已知板心位置和相机内参。",
+        work:"对深度倍率进行一维优化，在每个试探倍率下，以三维点对的刚体配准估计相机到手腕的变换。把几何上有效的估计保存在本拍。",
+        output:"更新的 X、深度倍率与配准误差。还有采集预算时返回各自选点步骤。", source:"cvg25.py", next:["fixed","gain","convert","eval"]},
+      seed: {
+        title:"给定首拍，绕两轴倾转", input:"天机预先配置的可达关节姿态、机械臂正逆运动学与首帧板图像。",
+        work:"首拍用固定关节角，读取图像，用 PnP 得到板到首帧相机的位姿。后续在起始 TCP 位置绕局部 x、y 轴正负倾转，取得至少五个有效观测且已有外参估计后才开始评分。",
+        output:"历史帧 Gᵢ（手腕到基座）、Cᵢ（板到相机）与当前 X（相机到手腕）。", source:"dvqf.py", next:["nativeMeasure","bank"]},
+      bank: {
+        title:"在板前四层生成候选 A", input:"首个有效板位姿的平面内角度、板尺寸、相机内参与天机关节限制。",
+        work:"相机候选中心放在距板 0.4、0.5、0.6、0.7 m 的四层网格上，平面内间距 5 cm。每个位置枚举正视与绕三个轴分别旋转 ±30°、±60°，共 13 个朝向。以四条板边的中点投影与手腕逆运动学进行初筛。",
+        output:"一个以板为参考的候选集合。每个 A 都把板坐标变换到候选相机坐标系。", source:"dvqf.py", next:["predict"]},
+      predict: {
+        title:"逐帧预测同一候选的手腕", input:"候选 A，历史帧配对的 Gᵢ、Cᵢ，以及当前统一使用的 X。",
+        work:"每一帧先给出板在基座中的估计 Gᵢ X Cᵢ，再右乘 A⁻¹ X⁻¹，得到以基座表示的手腕目标。换一帧时只有 Gᵢ、Cᵢ 改变。五帧便针对同一个 A 得到五个手腕预测。",
+        output:"每个候选所对应的一组预测手腕位姿。", source:"dvqf.py", next:["formula"]},
+      formula: {
+        title:"分散度与近邻惩罚", input:"同一候选的多帧手腕预测，以及已采集的有效帧手腕位姿。",
+        work:"对齐四元数符号后，累加四个分量的标准差，再加位置标准差 σₓ + 2σᵧ + σ𝓏。按上游 depth2 的实现，若与任一历史手腕的四元数 L2 距离小于 0.2 且位置距离小于 0.22 m，惩罚为 −1，其余为 0。",
+        output:"总分 = 10 × 分散度 + 惩罚。候选按高分优先。", source:"dvqf.py", next:["move","keep"]},
+      move: {
+        title:"执行最高可达候选的均值", input:"每个候选的分数与多个预测手腕位姿。",
+        work:"对平移取均值，对齐符号后平均四元数并归一化。按得分从高到低检查尚未使用的候选，对最新均值做逆运动学，执行首个可达的手腕目标并采图。",
+        output:"实际选中的 A、手腕目标均值、天机关节命令及新 RGB-D 图像。", source:"dvqf.py", next:["nativeMeasure"]},
+      nativeMeasure: {
+        title:"由本帧角点恢复板位姿", input:"实际拍到的 ChArUco 角点、同步深度、相机内参与记录的手腕位姿。",
+        work:"首拍以 PnP 求 Cᵢ。后续初始化帧使用有效深度角点拟合平面并做三维配准。主动帧从有有效深度的角点用 PnP 求 Cᵢ。首拍之后每帧至少需十个有效深度角点。",
+        output:"本次有效的 Gᵢ、Cᵢ 与角点，或失败原因。", source:"dvqf_observations.py", next:["nativeFit"]},
+      nativeFit: {
+        title:"解 AX = XB，更新外参", input:"有效历史 Gᵢ 和 Cᵢ、已知板上角点布局，至少两个独立的转动轴。",
+        work:"用 OpenCV Daniilidis 双四元数解初始化，再用 LM 最小化同一板点经各帧变换到基座后的三维差异。这里 AX = XB 中的 A 是相对运动，与候选视点符号 A 的含义不同。",
+        output:"相机到手腕的外参 X、板到基座的位姿 Y。把 X 反馈给下一拍，重新预测和评分。", source:"dvqf.py", next:["bank","predict","eval"]},
+      eval: {
+        title:"同轮留出视点评估", input:"每一拍保存的外参、仿真外参真值、独立留出的图像与机器人位姿。",
+        work:"所有主动选点完成后，在相同留出视点用已估出的板位姿计算重投影 RMSE，并对真实安装外参计算平移、旋转误差。按尝试拍数比较曲线，同时记录有效帧数。",
+        output:"逐拍平移误差（mm）、旋转误差（°）与留出重投影 RMSE（px）。初始外参尚未形成的拍数留空。", source:"experiment.py", next:[]}
+    };
+    const modes = {
+      native: {
+        intro:"同一轮的三种方法从首拍开始分叉。原生 DVQF 自行生成板系候选、执行手腕预测均值，并用多帧板位姿求解。",
+        start:["setup"], end:["eval"], pivot:"从首拍开始各走哪条路径？",
+        lanes:[
+          ["固定网格 CVG25","按预先编号拍摄。",["grid","start","fixed","capture","cvg"]],
+          ["信息增益 + CVG25","取得初值后按熵降选点。",["grid","start","gain","capture","cvg"]],
+          ["原生 DVQF","候选、执行目标和求解器均由原生流程决定。",["seed","bank","predict","formula","move","nativeMeasure","nativeFit"]]
+        ],
+        feedback:"每拍成功后按本组求解器更新外参。比较结果同时包含候选、评分、观测与求解器的影响。", selected:"seed"
+      },
+      grid: {
+        intro:"三条路径共用 4 × 4 × 3 网格、同轮同格点的 RGB-D 和 CVG25 求解器。取得同一个初始解后，各组才开始自行选下一格。",
+        start:["grid","start"], end:["capture","cvg","eval"], pivot:"有了初始外参，下一拍选哪个编号？",
+        lanes:[
+          ["固定网格 CVG25","顺序由采集计划决定。",["fixed"]],
+          ["信息增益 + CVG25","选择七维参数预计联合熵降最大的剩余点。",["gain"]],
+          ["DVQF 评分 + CVG25","按历史手腕预测的分散度和近邻惩罚选点。",["convert","spreadGrid","formula","keep"]]
+        ],
+        feedback:"同一编号取同一帧，拍摄次序由策略决定。第 48 拍若使用相同的有效点集，三种方法的终值应在数值精度内一致。", selected:"convert"
+      }
+    };
+    const accents = ["#864726","#175c77","#356945"];
+    const byId = id => document.getElementById(id);
+    let activeNodes;
+    function element(tag, text, className) {
+      const el = document.createElement(tag);
+      if (text) el.textContent = text;
+      if (className) el.className = className;
+      return el;
+    }
+    function inspect(id, focus = false) {
+      const node = nodes[id];
+      document.querySelectorAll("#flow [data-node]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.node === id)));
+      byId("node-title").textContent = node.title;
+      byId("input").textContent = node.input;
+      byId("work").textContent = node.work;
+      byId("output").textContent = node.output;
+      const source = byId("source");
+      source.href = "../handeye/" + node.source;
+      source.textContent = "handeye/" + node.source;
+      const next = byId("next");
+      next.replaceChildren();
+      const successors = node.next.filter(key => activeNodes.has(key));
+      if (successors.length) next.append("接着看", ...successors.map(key => nodeButton(key, false)));
+      if (focus) byId("detail").focus();
+    }
+    function nodeButton(id, inFlow) {
+      const b = element("button",nodes[id].title);
+      b.type = "button";
+      b.dataset.node = id;
+      b.addEventListener("click", () => inspect(id,true));
+      if (inFlow) b.setAttribute("aria-controls","detail");
+      return b;
+    }
+    function chain(ids, vertical = false) {
+      const row = element("div","","chain");
+      ids.forEach((id,i) => {
+        if (i) {
+          const arrow = element("span",vertical ? "↓" : "→","arrow");
+          arrow.setAttribute("aria-hidden","true");
+          row.append(arrow);
+        }
+        row.append(nodeButton(id,true));
+      });
+      return row;
+    }
+    function stage(title, ids) {
+      const box = element("section","","stage");
+      box.append(element("h2",title),chain(ids));
+      return box;
+    }
+    function show(name) {
+      const mode = modes[name];
+      activeNodes = new Set([...mode.start,...mode.lanes.flatMap(l => l[2]),...mode.end]);
+      document.querySelectorAll("[data-mode]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === name)));
+      byId("intro").textContent = mode.intro;
+      const lanes = element("div","","lanes");
+      mode.lanes.forEach(([title,caption,ids],index) => {
+        const lane = element("section","","lane");
+        lane.style.setProperty("--accent",accents[index]);
+        lane.append(element("h3",title),element("p",caption,"step-caption"),chain(ids,true));
+        lanes.append(lane);
+      });
+      byId("flow").replaceChildren(stage("共同起点",mode.start),element("h2",mode.pivot),lanes,
+        stage(name === "native" ? "三组汇合于独立评估" : "三组共用的采集、求解与评估",mode.end),
+        element("p",mode.feedback + " 点击任一步，查看输入、处理和输出。","hint"));
+      inspect(mode.selected);
+    }
+    document.querySelectorAll("[data-mode]").forEach(b => b.addEventListener("click", () => show(b.dataset.mode)));
+    show("native");
+  </script>
+</body>
+</html>

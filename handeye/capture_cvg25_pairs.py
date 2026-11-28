@@ -20,7 +20,7 @@ DESTINATION = ROOT / "benchmarks/tianji/cvg25_nbv48_trial/captures"
 COMPARISON_DESTINATION = ROOT / "datasets/tianji_method_comparison"
 
 
-def capture_round(camera, grid, robot, seed, directory, *, include_arm=False):
+def capture_round(camera, grid, robot, seed, directory, *, include_arm=False, quality_alarm=False):
     directory.mkdir(parents=True, exist_ok=True)
     manifest_path = directory / "manifest.json"
     if manifest_path.exists():
@@ -34,6 +34,8 @@ def capture_round(camera, grid, robot, seed, directory, *, include_arm=False):
     schedule.extend((test_id, test_poses[test_id], "holdout") for test_id in test_ids)
     start = datetime.now(timezone.utc).isoformat()
     views = []
+    if quality_alarm:
+        from .quality_alarm_log import bank_frame
     for index, (view_id, q, role) in enumerate(schedule, start=1):
         rgb, gripper = camera.acquire(q)
         image_path = directory / f"view_{view_id:03d}.png"
@@ -47,6 +49,8 @@ def capture_round(camera, grid, robot, seed, directory, *, include_arm=False):
         entry = dict(id=view_id, role=role, image=image_path.name, depth=depth_path.name, q=q.tolist(),
                      T_base_gripper=gripper.tolist())
         views.append(entry)
+        if quality_alarm and role != "holdout":
+            bank_frame(seed, index, view_id, rgb, image_path)
         if index % 12 == 0:
             print(f"CAPTURE {seed} {index}/{len(schedule)}", flush=True)
     x, board = camera.truth()
@@ -76,6 +80,7 @@ def main():
     parser.add_argument("--seeds", type=int, nargs="+", default=SEEDS[:1], help=argparse.SUPPRESS)
     parser.add_argument("--include-arm", action="store_true",
                         help="Add 48 variable-orientation candidates per seed for Park–Martin methods")
+    parser.add_argument("--quality-alarm", action="store_true")
     args = parser.parse_args()
     if len(set(args.seeds)) != len(args.seeds) or min(args.seeds) < 0:
         parser.error("Use unique, non-negative seeds")
@@ -92,7 +97,8 @@ def main():
                     raise FileExistsError(f"Existing round has no arm-pose bank: {directory}")
                 print(f"Previously completed round {seed}", flush=True)
                 continue
-            capture_round(camera, grid, robot, seed, directory, include_arm=args.include_arm)
+            capture_round(camera, grid, robot, seed, directory, include_arm=args.include_arm,
+                          quality_alarm=args.quality_alarm)
 
 
 if __name__ == "__main__":

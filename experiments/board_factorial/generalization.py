@@ -14,10 +14,10 @@ from handeye.policies import Candidate
 from handeye.vision import cv2
 from .generalization_scene import SCENARIOS, configure
 from .pool import build_pool
+from .policy import QUALITY_METHODS
 from .run import HERE, ROOT, SharedCamera, fingerprint, read, rgb, run_cell, write
 
 SEEDS = (1009, 1013, 1019, 1021, 1031, 1033, 1039, 1049, 1051, 1061, 1063, 1069)
-METHODS = ("crv2023_quality", "crv2023_quality_anneal")
 BUDGET = 48
 
 
@@ -60,7 +60,7 @@ def publish_protocol(root):
                   ROOT/"handeye/experiment.py", ROOT/"handeye/vision.py"])
     frozen = read(HERE/"quality_model.json")
     assert set(SEEDS).isdisjoint(frozen["training_seeds"] + frozen["validation_seeds"])
-    protocol = dict(seeds=list(SEEDS), methods=list(METHODS), scenarios=list(SCENARIOS), budget=BUDGET,
+    protocol = dict(seeds=list(SEEDS), methods=list(QUALITY_METHODS), scenarios=list(SCENARIOS), budget=BUDGET,
                     checkpoints=[12, 24, 48], primary="paired mean translation error, mm",
                     exploratory_target=dict(translation_mm=0.05, rotation_deg=.01),
                     holdouts_per_block=6, opencv=cv2.__version__, scene_sha256=fingerprint(SCENE), urdf_sha256=URDF_SHA256,
@@ -98,7 +98,7 @@ def main():
                 held, test, digest = heldout_frames(camera, robot, seed, directory/"holdout")
                 pool = build_pool(robot, seed)
                 source = SharedCamera(camera, directory/"frames", pool, held)
-                cells = [(m, on) for m in METHODS for on in (False, True)]
+                cells = [(m, on) for m in QUALITY_METHODS for on in (False, True)]
                 for i in np.random.default_rng([seed, scene_index, 1597]).permutation(4):
                     method, on = cells[i]
                     dest = directory/("on" if on else "off")/method/"run.json"

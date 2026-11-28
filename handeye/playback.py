@@ -8,7 +8,7 @@ from tkinter import ttk
 
 from PIL import Image, ImageTk
 
-from .method_labels import CRV_LABELS
+from .method_labels import CRV_LABELS, HISTORICAL_CENTER_LABELS
 from .orbit import OrbitPanel
 
 
@@ -23,6 +23,7 @@ METHOD_NAMES = {
     "dvqf": "DVQF（板系多朝向）",
     "cvg25_dvqf": "DVQF 评分 + CVG25（固定网格）",
     **CRV_LABELS,
+    **HISTORICAL_CENTER_LABELS,
     "information": "信息增益（NBV）", "diversity": "位姿多样性",
     "random": "随机选点", "custom": "我的选点策略",
 }
@@ -69,8 +70,13 @@ def _formatted(value):
     return "—" if value is None else f"{value:.3f}"
 
 
+def _wrap_to_width(event):
+    if event.width > 4:
+        event.widget.configure(wraplength=event.width - 2)
+
+
 class _RunPanel(ttk.Frame):
-    def __init__(self, owner, method, folder, role, color, metric):
+    def __init__(self, owner, method, folder, role, color, metric, *, compact):
         super().__init__(owner.panel_stack, padding=(4, 3), relief="groove", borderwidth=1)
         self.owner = owner
         self.color = color
@@ -86,60 +92,109 @@ class _RunPanel(ttk.Frame):
         self.attempts = [int(r["attempt"]) for r in self.rows]
         self.successes = sum(r["success"].lower() == "true" for r in self.rows)
         self.summary = _json(folder / "summary.json")
+        self.alarms = {}
+        alarm_file = folder / "quality_alarm.jsonl"
+        if alarm_file.is_file():
+            with alarm_file.open(encoding="utf-8-sig") as stream:
+                for line in stream:
+                    if line.strip():
+                        entry = json.loads(line)
+                        self.alarms[int(entry["attempt"])] = entry
+        self.warning_count = sum(entry["status"] == "warning" for entry in self.alarms.values())
         self.series = {key: [_number(r.get(key)) for r in self.rows] for key in METRICS.values()}
         actions = folder / "actions.json"
         self.poses = {str(a["id"]): a.get("q") for a in _json(actions)} if actions.is_file() else {}
 
-        self.columnconfigure(0, weight=0)
         self.columnconfigure((1, 2), weight=3, uniform="views")
-        self.columnconfigure(3, weight=4, uniform="views")
-        self.rowconfigure(2, weight=1)
+        panel_columns = 3 if compact else 4
+        if compact:
+            self.rowconfigure(2, weight=3, uniform="plots")
+            self.rowconfigure(3, weight=2, uniform="plots")
+        else:
+            self.columnconfigure(3, weight=4, uniform="views")
+            self.rowconfigure(2, weight=1)
         header = ttk.Frame(self)
-        header.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, 3))
-        header.columnconfigure(1, weight=1)
-        ttk.Label(header, text=f"{role}  {owner.method_labels.get(method, method)}",
-                  foreground=color).grid(row=0, column=0, sticky="w")
+        header.grid(row=0, column=0, columnspan=panel_columns, sticky="ew", pady=(0, 3))
+        title = ttk.Label(header, text=f"{role}  {owner.method_labels.get(method, method)}", foreground=color)
         self.step = tk.StringVar(self)
-        ttk.Label(header, textvariable=self.step).grid(row=0, column=1, sticky="e", padx=8)
+        step = ttk.Label(header, textvariable=self.step)
+        if compact:
+            header.columnconfigure(0, weight=1)
+            title.configure(width=1, font="TkHeadingFont")
+            title.grid(row=0, column=0, columnspan=2, sticky="ew")
+            title.bind("<Configure>", _wrap_to_width)
+            step.grid(row=1, column=0, columnspan=2, sticky="w")
+        else:
+            header.columnconfigure(1, weight=1)
+            title.grid(row=0, column=0, sticky="w")
+            step.grid(row=0, column=1, sticky="e", padx=8)
         self.play = ttk.Button(header, text="播放", width=6, command=lambda: owner.toggle_one(self))
-        self.play.grid(row=0, column=2)
+        self.play.grid(row=0, column=2, rowspan=2 if compact else 1)
         self.metric_button = ttk.Button(header, text="切换指标", command=self.cycle_metric)
-        self.metric_button.grid(row=0, column=3, padx=(4, 0))
+        self.metric_button.grid(row=0, column=3, rowspan=2 if compact else 1, padx=(4, 0))
 
         records = ttk.Frame(self)
-        records.grid(row=1, column=0, rowspan=2, sticky="nsew")
+        records.grid(row=1, column=0, rowspan=3 if compact else 2, sticky="nsew")
         records.rowconfigure(0, weight=1)
         records.columnconfigure(0, weight=1)
         columns = ("attempt", "id", "result", "corners")
+        headings = ("拍次", "视点", "采图", "角点")
+        widths = (34, 62, 34, 34) if compact else (46, 46, 46, 46)
+        if self.alarms:
+            columns += ("quality",)
+            headings += ("拍后检查",)
+            widths += (64,)
         self.table = ttk.Treeview(records, columns=columns, show="headings", height=3, selectmode="browse")
-        for col, title in zip(columns, ("拍次", "视点", "采图", "角点")):
-            self.table.heading(col, text=title)
-            self.table.column(col, width=46, minwidth=35, anchor="center")
+        for col, heading, width in zip(columns, headings, widths):
+            self.table.heading(col, text=heading)
+            self.table.column(col, width=width, minwidth=30 if compact else 35, anchor="center")
         scroll = ttk.Scrollbar(records, orient="vertical", command=self.table.yview)
         self.table.configure(yscrollcommand=scroll.set)
         self.table.grid(row=0, column=0, sticky="nsew")
         scroll.grid(row=0, column=1, sticky="ns")
         self.table.tag_configure("failed", foreground="#a23824")
+        self.table.tag_configure("warning", foreground="#9b4812")
         for i, row in enumerate(self.rows):
             ok = row["success"].lower() == "true"
             values = (row["attempt"], row["view_id"], "成功" if ok else "失败", row.get("corners") or "0")
-            self.table.insert("", "end", iid=str(i), values=values, tags=() if ok else ("failed",))
+            tags = () if ok else ("failed",)
+            if self.alarms:
+                status = self.alarms.get(int(row["attempt"]), {}).get("status")
+                values += ({"ok": "通过", "warning": "告警", "unavailable": "无法评估"}.get(status, "—"),)
+                if ok and status == "warning":
+                    tags = ("warning",)
+            self.table.insert("", "end", iid=str(i), values=values, tags=tags)
         self.table.bind("<<TreeviewSelect>>", self._select_record)
 
-        ttk.Label(self, text="腕部相机 · 标定板图像").grid(row=1, column=1, sticky="w", padx=5)
+        ttk.Label(self, text="腕部相机" if compact else "腕部相机 · 标定板图像").grid(row=1, column=1, sticky="w", padx=5)
         ttk.Label(self, text="机器人三维视图").grid(row=1, column=2, sticky="w", padx=5)
         self.camera = tk.Canvas(self, width=130, height=85, bg="#19242d", highlightthickness=0)
         self.camera.grid(row=2, column=1, sticky="nsew", padx=(5, 0))
         self.camera.bind("<Configure>", self.draw_image)
         self.orbit = OrbitPanel(self, compact=True)
         self.orbit.grid(row=2, column=2, sticky="nsew", padx=5)
-        self.chart = tk.Canvas(self, width=200, height=85, bg="#ffffff", highlightthickness=0)
-        self.chart.grid(row=1, column=3, rowspan=2, sticky="nsew")
+        self.chart = tk.Canvas(self, width=200, height=56 if compact else 85, bg="#ffffff", highlightthickness=0)
+        if compact:
+            self.orbit.canvas.configure(width=110, height=85)
+            self.chart.grid(row=3, column=1, columnspan=2, sticky="nsew", padx=(5, 0), pady=(3, 0))
+        else:
+            self.chart.grid(row=1, column=3, rowspan=2, sticky="nsew")
         self.chart.bind("<Configure>", self.draw_curve)
         self.detail = tk.StringVar(self)
         self.values = tk.StringVar(self)
-        ttk.Label(self, textvariable=self.detail).grid(row=3, column=0, columnspan=4, sticky="w", pady=(2, 0))
-        ttk.Label(self, textvariable=self.values).grid(row=4, column=0, columnspan=4, sticky="w")
+        self.alarm_detail = tk.StringVar(self)
+        fields = [self.detail, self.values]
+        if self.alarms:
+            fields.insert(0, self.alarm_detail)
+        for row, variable in enumerate(fields, start=4 if compact else 3):
+            label = ttk.Label(self, textvariable=variable)
+            if variable is self.alarm_detail:
+                self.alarm_label = label
+            if compact:
+                label.configure(width=1)
+                label.bind("<Configure>", _wrap_to_width)
+            label.grid(row=row, column=0, columnspan=panel_columns, sticky="ew",
+                       pady=(2 if variable is self.detail else 0, 0))
 
     def _select_record(self, _event):
         selected = self.table.selection()
@@ -156,12 +211,24 @@ class _RunPanel(ttk.Frame):
             self.table.selection_set(iid)
         self.table.focus(iid)
         self.table.see(iid)
-        self.step.set(f"成功 {self.successes} · 失败 {len(self.rows) - self.successes}     "
+        if self.alarms:
+            entry = self.alarms.get(int(attempt), {})
+            self.alarm_detail.set(entry.get("message", "该拍缺少质量检查记录。"))
+            self.alarm_label.configure(foreground="#9b4812" if entry.get("status") == "warning" else "#475460")
+        warnings = f" · 告警 {self.warning_count}" if self.alarms else ""
+        self.step.set(f"成功 {self.successes} · 失败 {len(self.rows) - self.successes}{warnings}     "
                       f"第 {attempt} / {self.attempts[-1]} 拍")
         status = "采图成功" if row["success"].lower() == "true" else "采图失败"
         fit = {"True": "已更新标定", "False": "未更新标定"}.get(row.get("fit_updated"), "")
         reason = row.get("reason", "")
         details = [f"视点 {view_id}", status, fit, FAILURE_NAMES.get(reason, reason)]
+        if "online_quality_triggered_at" in self.summary:
+            gates = self.summary["online_quality_triggered_at"]
+            enabled = [name for name, t in gates.items() if t is not None and t < int(attempt)]
+            triggered = [name for name, t in gates.items() if t == int(attempt)]
+            details.append("本拍质量评分 " + ("、".join(enabled) if enabled else "关闭"))
+            if triggered:
+                details.append("本拍达标 " + "、".join(triggered))
         gain = _number(row.get("predicted_gain"))
         reduction = _number(row.get("heldout_reduction_px"))
         if gain is not None:
@@ -307,7 +374,6 @@ class PlaybackView(ttk.Frame):
         self.scroll = ttk.Scrollbar(self, orient="vertical", command=self.viewport.yview)
         self.viewport.configure(yscrollcommand=self.scroll.set)
         self.panel_stack = ttk.Frame(self.viewport)
-        self.panel_stack.columnconfigure(0, weight=1)
         self.panel_window = self.viewport.create_window(0, 0, anchor="nw", window=self.panel_stack)
         self.viewport.bind("<Configure>", self._size_panels)
         self.panel_stack.bind("<Configure>", self._size_panels)
@@ -320,8 +386,14 @@ class PlaybackView(ttk.Frame):
             return
         width = self.viewport.winfo_width()
         height = self.viewport.winfo_height()
-        content_height = max(height, self.panel_stack.winfo_reqheight())
-        self.viewport.itemconfigure(self.panel_window, width=width, height=content_height)
+        if min(width, height) <= 1:
+            return
+        self.viewport.itemconfigure(self.panel_window, width=width)
+        # Let wrapped labels determine the natural height, with equal rows filling a tall window.
+        rows = self.panel_stack.grid_size()[1]
+        for row in range(rows):
+            self.panel_stack.rowconfigure(row, minsize=height // rows)
+        content_height = self.panel_stack.winfo_reqheight()
         self.viewport.configure(scrollregion=(0, 0, width, content_height))
         if content_height > height:
             self.scroll.grid(row=1, column=1, sticky="ns")
@@ -348,13 +420,18 @@ class PlaybackView(ttk.Frame):
         self.empty.grid_remove()
         self.viewport.grid(row=1, column=0, sticky="nsew")
         selected = list(self.index)[self.round_box.current()]
+        columns = 2 if len(self.methods) == 4 else 1
+        for column in range(columns):
+            self.panel_stack.columnconfigure(column, weight=1, uniform="runs")
         for i, method in enumerate(self.methods):
             panel = _RunPanel(self, method, self.index[selected][method],
                               ("主方法", "副方法", "第三方法", "第四方法")[i],
-                              ("#176887", "#ae5128", "#367246", "#72428a")[i], self.panel_metrics[i])
+                              ("#176887", "#ae5128", "#367246", "#72428a")[i], self.panel_metrics[i],
+                              compact=columns == 2)
             self.panels.append(panel)
-            self.panel_stack.rowconfigure(i, weight=1, uniform="runs")
-            panel.grid(row=i, column=0, sticky="nsew", pady=(0, 3))
+            row, column = divmod(i, columns)
+            self.panel_stack.rowconfigure(row, weight=1, uniform="runs")
+            panel.grid(row=row, column=column, sticky="nsew", pady=(0, 3), padx=2 if columns == 2 else 0)
         self.xmax = max(p.attempts[-1] for p in self.panels)
         for key in METRICS.values():
             values = (v for panel in self.panels for v in panel.series[key] if v is not None)
@@ -380,9 +457,13 @@ class PlaybackView(ttk.Frame):
 
     def _remove_panels(self):
         self.stop()
-        for i, panel in enumerate(self.panels):
+        columns, rows = self.panel_stack.grid_size()
+        for panel in self.panels:
             panel.destroy()
-            self.panel_stack.rowconfigure(i, weight=0, uniform="")
+        for row in range(rows):
+            self.panel_stack.rowconfigure(row, weight=0, uniform="", minsize=0)
+        for column in range(columns):
+            self.panel_stack.columnconfigure(column, weight=0, uniform="")
         self.panels.clear()
         self.viewport.yview_moveto(0)
         self.viewport.grid_remove()

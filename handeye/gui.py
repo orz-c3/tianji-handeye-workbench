@@ -14,7 +14,7 @@ from PIL import Image, ImageTk
 
 from .experiment import DEFAULT_RESULTS, ROOT
 from .kinematics import MODEL_ID, URDF_SHA256
-from .method_labels import CRV_LABELS
+from .method_labels import CRV_LABELS, HISTORICAL_CENTER_LABELS
 from .playback import PlaybackView
 
 
@@ -65,6 +65,8 @@ class ExperimentWindow:
         self.fourth = tk.StringVar(value=NO_SECONDARY)
         self.backend = tk.StringVar(value=BACKENDS["isaac-live"])
         self.budget = tk.StringVar(value="48")
+        self.quality_alarm = tk.BooleanVar(value=False)
+        self.alarm_image = None
         self.bank_name = tk.StringVar(value=DEFAULT_BANK_LABEL)
         self.status = tk.StringVar(value="选择实验方法，点击「运行实验」开始采图。")
 
@@ -96,8 +98,13 @@ class ExperimentWindow:
                                             state="readonly", width=25)
         self.backend_control.grid(row=2, column=1, sticky="ew", padx=(0, 18), pady=(7, 0))
         ttk.Label(controls, text="视点预算").grid(row=2, column=2, sticky="w", padx=(0, 8), pady=(7, 0))
-        self.budget_control = ttk.Spinbox(controls, textvariable=self.budget, from_=1, to=48, width=4)
-        self.budget_control.grid(row=2, column=3, sticky="w", pady=(7, 0))
+        shot_controls = ttk.Frame(controls)
+        shot_controls.grid(row=2, column=3, sticky="w", pady=(7, 0))
+        self.budget_control = ttk.Spinbox(shot_controls, textvariable=self.budget, from_=1, to=48, width=4)
+        self.budget_control.pack(side="left")
+        self.alarm_control = ttk.Checkbutton(shot_controls, text="拍后质量告警", variable=self.quality_alarm,
+                                             command=self.settings_changed)
+        self.alarm_control.pack(side="left", padx=(8, 0))
         scene = ROOT / "Open_HandEye_Isaac.cmd"
         if scene.is_file():
             ttk.Button(controls, text="查看 Isaac 场景", command=lambda: self.open_path(scene)).grid(
@@ -114,8 +121,17 @@ class ExperimentWindow:
         self.bank_reset.grid(row=0, column=2)
         self.bank_frame.grid_remove()
 
-        ttk.Label(outer, textvariable=self.status, anchor="w", wraplength=max(700, width-45)).grid(
-            row=1, column=0, sticky="ew", pady=7)
+        feedback = ttk.Frame(outer)
+        feedback.grid(row=1, column=0, sticky="ew", pady=7)
+        feedback.columnconfigure(0, weight=1)
+        ttk.Label(feedback, textvariable=self.status, anchor="w", wraplength=max(700, width-45)).grid(
+            row=0, column=0, columnspan=2, sticky="ew")
+        self.alarm_notice = ttk.Label(feedback, foreground="#9b4812", wraplength=max(550, width-155))
+        self.alarm_notice.grid(row=1, column=0, sticky="ew")
+        self.alarm_open = ttk.Button(feedback, text="查看此拍原图", command=lambda: self.open_path(self.alarm_image))
+        self.alarm_open.grid(row=1, column=1, sticky="e")
+        self.alarm_notice.grid_remove()
+        self.alarm_open.grid_remove()
         self.tabs = ttk.Notebook(outer)
         self.tabs.grid(row=2, column=0, sticky="nsew")
         self.playback = PlaybackView(self.tabs, method_labels=METHODS)
@@ -213,7 +229,8 @@ class ExperimentWindow:
             try:
                 cfg = read_json(path)
                 if (cfg.get("status") == "completed" and cfg.get("methods") == methods and
-                        len(cfg.get("seeds", [])) == 1 and cfg.get("budget") == budget and cfg.get("backend") == backend):
+                        len(cfg.get("seeds", [])) == 1 and cfg.get("budget") == budget and cfg.get("backend") == backend
+                        and cfg.get("quality_alarm", False) == self.quality_alarm.get()):
                     self.load_result(path.parent, previous=True)
                     return
             except (OSError, ValueError, KeyError):
@@ -229,7 +246,7 @@ class ExperimentWindow:
 
     def load_result(self, directory, *, previous=False):
         comparison = directory / "comparison.json"
-        labels = METHODS
+        labels = {**METHODS, **HISTORICAL_CENTER_LABELS}
         if comparison.is_file():
             stats = read_json(comparison)
             config_path = directory / "run_config.json"
@@ -248,13 +265,14 @@ class ExperimentWindow:
             if not config.get("method") and config.get("solver") == "cvg25":
                 policy = methods[0]
                 label = METHODS.get(policy, policy).removesuffix(" + Park–Martin")
-                labels = {**METHODS, policy: f"{label} + CVG25（历史混合方法）"}
+                labels[policy] = f"{label} + CVG25（历史混合方法）"
         else:
             raise ValueError("请选择含 comparison.json 或 summary.json 的实验结果目录。")
         if config.get("model_id", MODEL_ID) != MODEL_ID or config.get("urdf_sha256", URDF_SHA256) != URDF_SHA256:
             raise ValueError("这次实验使用了另一份机器人模型。")
         self.playback.method_labels = labels
         self.playback.load(directory, methods)
+        self.clear_alarm_notice()
         self.tabs.select(self.playback)
         self.result = directory
         self.files = {"curve": directory / f"{budget}点精度曲线.png",
@@ -271,6 +289,7 @@ class ExperimentWindow:
         self.status.set(f"{display} · {method_labels} · {budget_label} · {backend}")
 
     def clear_result(self):
+        self.clear_alarm_notice()
         self.playback.clear()
         self.files.clear()
         self.chart.delete("all")
@@ -280,6 +299,22 @@ class ExperimentWindow:
             button.configure(state="disabled")
         self.tabs.select(self.playback)
         self.tabs.tab(self.overview, state="disabled")
+
+    def clear_alarm_notice(self):
+        self.alarm_image = None
+        self.alarm_notice.grid_remove()
+        self.alarm_open.grid_remove()
+
+    def show_alarm_notice(self, record):
+        if record["status"] == "ok":
+            return
+        method = record.get("method")
+        label = "共享图库" if method == "capture" else METHODS.get(method, method)
+        self.alarm_image = record.get("image_path")
+        self.alarm_notice.configure(text=f"{label} · 第 {record['attempt']} 拍 · {record['message']}")
+        self.alarm_notice.grid()
+        self.alarm_open.configure(state="normal" if self.alarm_image else "disabled")
+        self.alarm_open.grid()
 
     def open_path(self, path):
         if path:
@@ -310,7 +345,7 @@ class ExperimentWindow:
             widget.configure(state="disabled" if running else "readonly")
         self.third_control.configure(state="disabled" if running or self.secondary.get() == NO_SECONDARY else "readonly")
         self.fourth_control.configure(state="disabled" if running or self.third.get() == NO_SECONDARY else "readonly")
-        for widget in (self.run_button, self.budget_control, self.bank_button,
+        for widget in (self.run_button, self.budget_control, self.alarm_control, self.bank_button,
                        self.bank_reset, self.history_button):
             widget.configure(state="disabled" if running else "normal")
 
@@ -324,6 +359,8 @@ class ExperimentWindow:
             return
         command = [sys.executable, "-m", "handeye.paired_experiment", "--methods", *methods,
                    "--budget", str(budget), "--backend", backend]
+        if self.quality_alarm.get():
+            command.append("--quality-alarm")
         if backend == "replay" and self.capture_bank:
             command.extend(["--captures", str(self.capture_bank)])
         try:
@@ -356,6 +393,8 @@ class ExperimentWindow:
                     self.output.append(value)
                 if value.startswith("PAIR_PROGRESS "):
                     self.status.set(json.loads(value.removeprefix("PAIR_PROGRESS "))["message"])
+                elif value.startswith("QUALITY_ALARM "):
+                    self.show_alarm_notice(json.loads(value.removeprefix("QUALITY_ALARM ")))
                 elif value.startswith("PAIR_DIR "):
                     self.result = Path(value.removeprefix("PAIR_DIR ")).resolve()
                     self.open_button.configure(state="normal")

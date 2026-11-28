@@ -11,6 +11,7 @@ from handeye.experiment import fit, reprojection_rmse
 from handeye.kinematics import RobotModel
 from handeye.policies import Candidate, project
 from handeye.vision import BOARD_SIZE_M, IMAGE_SIZE, K, cv2, pose_error
+from .analyze import recorded_multi_methods
 from .generalization_scene import fixture_poses
 from .verify import METRICS, TOLERANCE, detect, load_frame, read
 
@@ -141,7 +142,8 @@ def check_cell(path, scene, seed, method, condition, holdout, get_frame, truth):
 def verify(trial):
     config = read(trial / "protocol.json")
     scenes, seeds = config["scenarios"], config["seeds"]
-    if (config["budget"] != CHECKPOINTS[-1] or sorted(config["methods"]) != sorted(METHODS)
+    methods = recorded_multi_methods(config, METHODS)
+    if (config["budget"] != CHECKPOINTS[-1]
             or not scenes or not seeds or len(set(scenes)) != len(scenes) or len(set(seeds)) != len(seeds)):
         raise ValueError("Inconsistent protocol for the generalization test")
     robot = RobotModel()
@@ -172,7 +174,7 @@ def verify(trial):
                 return cache[key]
 
             for condition in ("off", "on"):
-                for method in METHODS:
+                for method in methods:
                     path = directory / condition / method / "run.json"
                     cells.append(check_cell(path, scene, seed, method, condition, held, get_frame, truth))
             training_images += len(cache)

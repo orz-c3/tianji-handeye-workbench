@@ -21,6 +21,15 @@ WORKFLOWS = ("centre", "multi")
 CONDITIONS = ("off", "on")
 
 
+def recorded_multi_methods(protocol, historical_ids):
+    """Resolve multi-corner record keys, including the original factorial trial names."""
+    modern = tuple(name.replace("crv2023", "crv_board_pose", 1) for name in historical_ids)
+    for ids in (modern, historical_ids):
+        if len(protocol["methods"]) == len(ids) and set(protocol["methods"]) == set(ids):
+            return ids
+    raise ValueError("Unexpected CRV methods in multi-corner trial protocol")
+
+
 def load(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
@@ -95,14 +104,14 @@ def load_centre(comparison):
     return runs, holdouts, meta["trials"]
 
 
-def load_multi(trial, runs, holdouts):
+def load_multi(trial, runs, holdouts, recorded):
     for seed in SEEDS:
         ref = holdouts[seed]
-        for method in METHODS:
+        for method, recorded_method in zip(METHODS, recorded, strict=True):
             for cond in CONDITIONS:
-                path = trial / f"seed_{seed}" / cond / method / "run.json"
+                path = trial / f"seed_{seed}" / cond / recorded_method / "run.json"
                 run = load(path)
-                check(run["seed"] == seed and run["method"] == method and
+                check(run["seed"] == seed and run["method"] == recorded_method and
                       run["full_board"] == (cond == "on") and sorted(run["heldout_ids"]) == ref["ids"] and
                       sorted(run["usable_holdout_ids"]) == ref["usable"] and run["holdout_sha256"] == ref["sha256"], path)
                 rows = run["rows"]
@@ -161,10 +170,11 @@ def result_for(runs, method, budget):
 
 def analyze(trial, centre):
     runs, holdouts, sources = load_centre(centre)
-    load_multi(trial, runs, holdouts)
+    recorded = recorded_multi_methods(load(trial / "protocol.json"), METHODS)
+    load_multi(trial, runs, holdouts, recorded)
     budgets = {}
     for budget in BUDGETS:
-        methods = {name: result_for(runs, name, budget) for name in METHODS}
+        methods = {key: result_for(runs, name, budget) for key, name in zip(recorded, METHODS, strict=True)}
         overall = {}
         for metric in METRICS:
             pooled = {}
@@ -178,7 +188,7 @@ def analyze(trial, centre):
                 pooled[key] = stats(per_seed)
             overall[metric] = pooled
         budgets[budget] = dict(methods=methods, averaged_within_seed=overall)
-    return dict(seeds=SEEDS, methods=METHODS, source_centre_trials=sources, source_multi_trial=trial.name,
+    return dict(seeds=SEEDS, methods=recorded, source_centre_trials=sources, source_multi_trial=trial.name,
                 holdouts=holdouts, intervals="95% paired Student t interval on the mean over seeds",
                 sign_test="Exact two-sided binomial sign test over non-tied paired seeds, tie tolerance 1e-12",
                 interaction="(multi ON - multi OFF) - (centre ON - centre OFF)",
@@ -205,7 +215,7 @@ def plot(result, path):
         ax.set_ylabel("配对差值（mm）")
         ax.grid(axis="y", alpha=.24)
         ax.spines[["top","right"]].set_visible(False)
-    for i, name in enumerate((*METHODS, "all")):
+    for i, name in enumerate((*result["methods"], "all")):
         for wf, offset, color, label in (("centre", -.11, "#225b83", "板心＋固定朝向"),
                                          ("multi", .11, "#aa4c28", "多角点＋多朝向"),
                                          ("interaction", 0., "#3f6453", "差中之差")):

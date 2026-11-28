@@ -10,7 +10,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from experiments.board_factorial.analyze import BUDGETS, CONDITIONS, METRICS, check, load, stats, trajectory
+from experiments.board_factorial.analyze import BUDGETS, CONDITIONS, METRICS, check, load, recorded_multi_methods, stats, trajectory
 
 QUALITY = "crv2023_quality"
 ANNEAL = "crv2023_quality_anneal"
@@ -24,10 +24,10 @@ def read_trial(trial):
     check(seeds and len(set(seeds)) == len(seeds), "unique seeds required")
     check(scenes and len(set(scenes)) == len(scenes), "unique scenarios required")
     check(tuple(protocol["checkpoints"]) == BUDGETS and protocol["budget"] == max(BUDGETS), "exposure budgets")
-    check(sorted(protocol["methods"]) == sorted(METHODS), "quality and quality + annealing required")
+    methods = recorded_multi_methods(protocol, METHODS)
     data, fingerprints = {}, {scene: {} for scene in scenes}
     expected_paths = set()
-    for scene, seed, switch, method in product(scenes, seeds, CONDITIONS, METHODS):
+    for scene, seed, switch, method in product(scenes, seeds, CONDITIONS, methods):
         path = trial / scene / f"seed_{seed}" / switch / method / "run.json"
         expected_paths.add(path)
         run = load(path)
@@ -86,7 +86,8 @@ def paired(data, scenes, seeds, baseline, comparison):
     return results
 
 
-def results_for(data, scenes, seeds):
+def results_for(data, scenes, seeds, methods):
+    quality, anneal = methods
     cells, annealing, full_board, original_pair, extra_shots = {}, {}, {}, {}, {}
     for budget in BUDGETS:
         cells[budget] = {}
@@ -94,16 +95,16 @@ def results_for(data, scenes, seeds):
         for switch in CONDITIONS:
             cells[budget][switch] = {
                 method: summarize_cell(data[scene, seed, budget, switch, method]
-                                       for scene, seed in product(scenes, seeds)) for method in METHODS}
-            annealing[budget][switch] = paired(data, scenes, seeds, (budget, switch, QUALITY), (budget, switch, ANNEAL))
+                                       for scene, seed in product(scenes, seeds)) for method in methods}
+            annealing[budget][switch] = paired(data, scenes, seeds, (budget, switch, quality), (budget, switch, anneal))
         full_board[budget] = {
-            method: paired(data, scenes, seeds, (budget, "off", method), (budget, "on", method)) for method in METHODS}
-        original_pair[budget] = paired(data, scenes, seeds, (budget, "off", QUALITY), (budget, "on", ANNEAL))
+            method: paired(data, scenes, seeds, (budget, "off", method), (budget, "on", method)) for method in methods}
+        original_pair[budget] = paired(data, scenes, seeds, (budget, "off", quality), (budget, "on", anneal))
     for earlier, later in zip(BUDGETS, BUDGETS[1:]):
         changes = {}
         for switch in CONDITIONS:
             changes[switch] = {method: paired(data, scenes, seeds, (earlier, switch, method), (later, switch, method))
-                               for method in METHODS}
+                               for method in methods}
         extra_shots[f"{earlier}_to_{later}"] = changes
     return dict(cells=cells, annealing=annealing, full_board=full_board, original_pair=original_pair,
                 extra_shots=extra_shots)
@@ -112,6 +113,7 @@ def results_for(data, scenes, seeds):
 def analyze(trial):
     protocol, data, fingerprints = read_trial(trial)
     scenes, seeds = protocol["scenarios"], protocol["seeds"]
+    methods = recorded_multi_methods(protocol, METHODS)
     return dict(protocol=protocol, pairing=dict(complete_trajectories=len(data) // len(BUDGETS),
                 expected_trajectories=len(scenes) * len(seeds) * len(METHODS) * len(CONDITIONS), holdouts=fingerprints),
                 descriptive="Equal weight for each scene-seed, q90 is the empirical 90th percentile with linear interpolation.",
@@ -121,8 +123,8 @@ def analyze(trial):
                                 original_pair="quality+annealing with board on minus quality with board off",
                                 extra_shots="later attempted exposure count minus earlier, same trajectory"),
                 illustrative_joint_limits_inclusive=ILLUSTRATIVE_LIMITS,
-                overall=results_for(data, scenes, seeds),
-                by_scenario={scene: results_for(data, [scene], seeds) for scene in scenes})
+                overall=results_for(data, scenes, seeds, methods),
+                by_scenario={scene: results_for(data, [scene], seeds, methods) for scene in scenes})
 
 
 def plot(result, path):
@@ -139,14 +141,15 @@ def plot(result, path):
     labels = {"off": "整板关", "on": "整板开"}
     titles = ("平移误差（mm）", "旋转误差（°）", "留出重投影误差（px）")
     overall = result["overall"]
+    quality, anneal = recorded_multi_methods(result["protocol"], METHODS)
     for col, (metric, title) in enumerate(zip(METRICS, titles)):
         top, bottom = axes[:, col]
         top.set_title(title, fontweight="bold")
         bottom.axhline(0, color="#677079", lw=.9)
         for switch in CONDITIONS:
-            for method, style, marker in ((QUALITY, "-", "o"), (ANNEAL, "--", "s")):
+            for method, style, marker in ((quality, "-", "o"), (anneal, "--", "s")):
                 means = [overall["cells"][b][switch][method]["metrics"][metric]["mean"] for b in BUDGETS]
-                label = ("质量" if method == QUALITY else "质量＋退火") + " · " + labels[switch]
+                label = ("质量" if method == quality else "质量＋退火") + " · " + labels[switch]
                 top.plot(BUDGETS, means, color=colors[switch], marker=marker, ls=style, label=label)
             shift = -.55 if switch == "off" else .55
             for b in BUDGETS:

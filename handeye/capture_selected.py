@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .experiment import (BOARD_POSE_VARIANTS, CameraSource, CRV_METHODS, METHODS, RGBD_METHODS,
+from .experiment import (BOARD_POSE_VARIANTS, CameraSource, METHODS, RGBD_METHODS,
                          run, save_image, write_json)
 from .dvqf import DVQF_FIRST_ID
 from .isaac_scene import IsaacCamera
@@ -51,20 +51,6 @@ class RoundCamera:
 
     def truth(self):
         return self._truth
-
-    def register_observation_views(self, views):
-        """Record the entire generated pool so offline scoring sees the same alternatives."""
-        for view in views:
-            if not 3000 <= view.id < 10000:
-                raise ValueError(f"Observation candidate overlaps a reserved view ID: {view.id}")
-            if self.ids_by_q.get(tuple(view.q)) in self.holdouts:
-                raise ValueError(f"Observation candidate {view.id} duplicates a held-out command")
-            if view.id in self.rows:
-                self._check_view(view)
-                continue
-            self.rows[view.id] = dict(id=view.id, role="observation", q=view.q.tolist(),
-                                      T_base_gripper=view.T_base_gripper.tolist())
-            self.ids_by_q.setdefault(tuple(view.q), view.id)
 
     def _check_view(self, view):
         row = self.rows[view.id]
@@ -124,12 +110,15 @@ class RoundCamera:
         expected = set(self.holdouts)
         selected_by_method = {}
         board_model_hashes = set()
+        online_rule = None
         for folder in folders:
             actions = json.loads((folder / "actions.json").read_text(encoding="utf-8"))
             summary = json.loads((folder / "summary.json").read_text(encoding="utf-8"))
             selected_by_method[summary["method"]] = [a["id"] for a in actions]
             if summary.get("board_quality_model_sha256"):
                 board_model_hashes.add(summary["board_quality_model_sha256"])
+            if "online_quality_rule" in summary:
+                online_rule = summary["online_quality_rule"]
             ids = {a["id"] for a in actions}
             if len(ids) != len(actions) or len(ids) != self.budget or ids.intersection(self.holdouts):
                 raise ValueError(f"Unexpected acquisition sequence in {folder}")
@@ -154,6 +143,8 @@ class RoundCamera:
             if len(board_model_hashes) != 1:
                 raise ValueError("Board quality model changed during the comparison")
             manifest["board_quality_model_sha256"] = board_model_hashes.pop()
+        if online_rule is not None:
+            manifest["online_quality_rule"] = online_rule
         pending = self.directory / "manifest.pending"
         write_json(pending, manifest)
         pending.replace(self.directory / "manifest.json")
@@ -165,27 +156,30 @@ def main():
     parser.add_argument("--seeds", nargs="+", required=True, type=int)
     parser.add_argument("--methods", choices=METHODS, nargs="+", required=True)
     parser.add_argument("--budget", required=True, type=int)
+    parser.add_argument("--quality-alarm", action="store_true")
     args = parser.parse_args()
     if len(set(args.seeds)) != len(args.seeds) or min(args.seeds) < 0:
         parser.error("Use unique, non-negative seeds")
     if len(args.methods) > 4 or len(set(args.methods)) != len(args.methods) or not 1 <= args.budget <= 48:
         parser.error("Select one to four distinct methods and a budget between 1 and 48")
     trial = args.trial.resolve()
+    config_path = trial / "run_config.json"
+    rule = json.loads(config_path.read_text(encoding="utf-8-sig")).get("online_quality_rule") if config_path.is_file() else None
+    if args.quality_alarm:
+        from .quality_alarm_log import RunAlarms
     with IsaacCamera(headless=True, depth=True) as sensor:
-        for round_index, seed in enumerate(args.seeds):
+        for seed in args.seeds:
             directory = trial / "captures" / f"seed_{seed}"
             camera = RoundCamera(sensor, directory, seed, args.methods, args.budget)
             folders = []
-            order = args.methods
-            if set(order) == set(CRV_METHODS):
-                offset = round_index % len(order)
-                order = order[offset:] + order[:offset]
-            for method in order:
+            alarms = RunAlarms() if args.quality_alarm else None
+            for method in args.methods:
                 print(f"LIVE_METHOD {seed} {method}", flush=True)
                 options = argparse.Namespace(method=method, backend="isaac-live", budget=args.budget, seed=seed,
                                              comparison=True, dataset=None, scene_seed=seed,
-                                             output=trial / "runs" / f"seed_{seed}", progress_json=False)
-                folders.append(run(options, camera))
+                                             output=trial / "runs" / f"seed_{seed}", progress_json=False,
+                                             online_quality_rule=rule)
+                folders.append(alarms.run(options, camera) if alarms is not None else run(options, camera))
             camera.finish(folders)
             print(f"ROUND READY {seed} {directory / 'manifest.json'}", flush=True)
 

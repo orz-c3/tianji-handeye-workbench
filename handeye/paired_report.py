@@ -11,12 +11,14 @@ import numpy as np
 from scipy.stats import spearmanr
 
 
-from .experiment import BOARD_POSE_VARIANTS, CRV_METHODS, DEFAULT_GRID_METHODS, GRID_METHODS
-from .method_labels import CRV_LABELS
+from .experiment import BOARD_POSE_VARIANTS, DEFAULT_GRID_METHODS, GRID_METHODS
+from .method_labels import CRV_LABELS, HISTORICAL_CENTER_LABELS
+from experiments.board_factorial.policy import ANNEAL_METHODS, ONLINE_METHOD
 LABELS = {
     "cvg25_grid": "CVG25 固定网格",
     "cvg25_nbv": "信息增益 NBV + CVG25",
     **CRV_LABELS,
+    **HISTORICAL_CENTER_LABELS,
     "dvqf": "DVQF 板系多朝向",
     "cvg25_dvqf": "DVQF 评分 + CVG25",
     "information": "信息增益 NBV + Park–Martin",
@@ -150,13 +152,13 @@ def summarize(trial, config=None):
                                 stable_0_5mm_0_05deg=first_hit(stable), run_folder=folder.relative_to(trial).as_posix(),
                                 mean_error_over_common_steps={k: float(values[usable, j].mean()) if usable.any() else None
                                                               for j, k in enumerate(METRICS)})
-            if method in CRV_METHODS:
+            if method in HISTORICAL_CENTER_LABELS:
                 initial = [(r["view_id"], r["success"], r["fit_updated"]) for r in rows
                            if r["selection_phase"] == "geometric_bootstrap"]
                 if bootstrap is not None and initial != bootstrap:
-                    raise ValueError(f"同轮 CRV 方法的初始化观测不一致 {directory}")
+                    raise ValueError(f"同轮历史板心法的初始化观测不一致 {directory}")
                 bootstrap = initial
-            if method in (*CRV_METHODS, *BOARD_POSE_VARIANTS):
+            if method in (*HISTORICAL_CENTER_LABELS, *BOARD_POSE_VARIANTS):
                 active = [r for r in rows if "bootstrap" not in r["selection_phase"]]
                 times = [float(r["planning_ms"]) for r in active if r.get("planning_ms")]
                 planning_times[method].extend(times)
@@ -185,7 +187,7 @@ def summarize(trial, config=None):
                   mean_error_over_common_steps={m: {k: float(means[:, i, j].mean()) if len(means) else None
                                                 for j, k in enumerate(METRICS)} for i, m in enumerate(methods)})
     for m in methods:
-        if m in (*CRV_METHODS, *BOARD_POSE_VARIANTS):
+        if m in (*HISTORICAL_CENTER_LABELS, *BOARD_POSE_VARIANTS):
             entries = [p[m] for p in pairs]
             result.setdefault("acquisition", {})[m] = dict(
                 successes=sum(entry["successes"] for entry in entries), attempts=budget * len(entries),
@@ -435,27 +437,30 @@ def _write_report(trial, result, audit, config):
     if "dvqf" in methods:
         scheme += ("DVQF 根据各历史帧对候选相机位姿的末端预测分歧和近邻惩罚，在线生成多朝向指令。"
                    "与 CVG25 的整流程对比同时包含候选几何、初始化和求解器的差异。")
-    if set(methods).intersection(CRV_METHODS):
-        scheme += ("CRV 2023 及其质量评分、退火变体采用相同的三角形初始化，按板心像素与深度生成固定朝向的起始候选池，"
+    if set(methods).intersection(HISTORICAL_CENTER_LABELS):
+        scheme += ("历史板心法及其变体采用相同的三角形初始化，按板心像素与深度生成固定朝向的起始候选池，"
                    "用 CVG25 求解器估计手眼外参与深度倍率。")
     if set(methods).intersection({"crv2023_quality", "crv2023_quality_anneal"}):
         scheme += "质量评分以有效观测概率乘以采用角点定位协方差的七维信息增益。"
     if set(methods).intersection({"crv2023_anneal", "crv2023_quality_anneal"}):
         scheme += "退火从本拍网格最高分点出发，继续搜索连续像素与深度目标，并保留遇到的最高分可行位姿。"
-    park_methods = [LABELS[m] for m in methods if m not in (*GRID_METHODS, *CRV_LABELS, "dvqf")]
+    park_methods = [LABELS[m] for m in methods if m not in (*GRID_METHODS, *CRV_LABELS, *HISTORICAL_CENTER_LABELS, "dvqf")]
     if park_methods:
         scheme += f"{'、'.join(park_methods)}使用多朝向机械臂视点及 Park–Martin 求解器。"
     if "crv_board_pose" in methods:
-        scheme += ("CRV 多角点板位姿使用 ChArUco 角点的 PnP 估计，并按多个预测角点对手眼外参的信息增益选点。"
+        scheme += ("CRV 用多个 ChArUco 角点估计板位姿，并按预测可见角点对手眼外参的信息增益选择手腕位姿。"
                    "用 Park–Martin 求取初值后，联合优化全部已采角点的重投影误差，估计手眼外参和板在基座系中的位姿。"
                    "候选池含 48 个不同的机械臂位姿，48 拍耗尽候选后，选点顺序的效果应从中间预算比较。")
     if set(methods).intersection(BOARD_POSE_VARIANTS):
-        scheme += ("多角点消融与最终方法共用 192 个多朝向候选，从可见 ChArUco 角点估计板位姿。"
+        scheme += ("多角点 CRV 变体共用 192 个多朝向候选，从可见 ChArUco 角点估计板位姿。"
                    "以 Park–Martin 初始化，再联合优化手眼外参与基座系板位姿，使已采角点的重投影误差最小。"
-                   "三种方法均关闭整板入镜硬限制。")
+                   "这些方法均允许板边裁切。")
     if set(methods).intersection({"crv_board_pose_quality", "crv_board_pose_quality_anneal"}):
         scheme += "多角点质量评分用冻结模型预测有效观测概率与角点保留比例，按两者修正预期信息增益。"
-    if set(methods).intersection({"crv_board_pose_anneal", "crv_board_pose_quality_anneal"}):
+    if ONLINE_METHOD in methods:
+        scheme += ("在线质量评估每轮从零开始，按本轮拍前预测与实际观测的平方误差，"
+                   "分别判断 PnP 成功率和成功帧角点检出比例何时参与下一拍评分。")
+    if set(methods).intersection(ANNEAL_METHODS):
         scheme += "多角点退火从本拍最高分的离散候选出发，扰动七个关节搜索 32 步，采集最高分可行位姿。"
     source_text = f"{rounds} 组数据 · {source}" if rounds > 1 else source
     curve_caption = "横轴为算法已经选择的视点数，缺少估计的步骤留空。"
