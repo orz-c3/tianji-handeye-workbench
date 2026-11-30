@@ -1,7 +1,6 @@
 """Run the selected methods online and save every distinct requested Isaac RGB-D frame."""
 import argparse
 from datetime import datetime, timezone
-from hashlib import sha256
 import json
 from pathlib import Path
 
@@ -11,8 +10,8 @@ from .experiment import (BOARD_POSE_VARIANTS, CameraSource, METHODS, RGBD_METHOD
                          run, save_image, write_json)
 from .dvqf import DVQF_FIRST_ID
 from .isaac_scene import IsaacCamera
-from .kinematics import BASE_LINK, MODEL_ID, TCP_LINK, URDF_SHA256
-from .model_geometry import APPEARANCE_PATH
+from .kinematics import BASE_LINK, TCP_LINK
+from .robot_versions import add_robot_argument
 from .vision import cv2
 
 
@@ -21,6 +20,7 @@ class RoundCamera:
     def __init__(self, sensor, directory, seed, methods, budget):
         directory.mkdir(parents=True, exist_ok=False)
         self.sensor = sensor
+        self.model = sensor.model
         self.directory = directory
         self.seed = seed
         self.started = datetime.now(timezone.utc).isoformat()
@@ -35,7 +35,8 @@ class RoundCamera:
                                 for method in methods)
         for role in layouts:
             layout = CameraSource("pinhole", directory, seed, grid=role == "grid",
-                                  board_variant=role == "board_variant", comparison=True, depth=True)
+                                  board_variant=role == "board_variant", comparison=True, depth=True,
+                                  robot_version=self.model)
             self.holdouts = layout.fixed_test_ids
             self.reference = layout.base_reference
             for view in (*layout.views, *layout.grid_views):
@@ -130,11 +131,11 @@ class RoundCamera:
         x, board = self.truth()
         write_json(self.directory / "truth.json", dict(T_gripper_camera=x.tolist(), T_base_board=board.tolist()))
         manifest = dict(source="isaac-rtx", acquisition="method_comparison", partial_bank=True,
-                        methods=self.methods, budget=self.budget, seed=self.seed, model_id=MODEL_ID,
+                        methods=self.methods, budget=self.budget, seed=self.seed, **self.model.metadata(),
                         method_execution_order=list(selected_by_method), selected_by_method=selected_by_method,
-                        urdf_sha256=URDF_SHA256, base_frame=BASE_LINK, gripper_frame=TCP_LINK,
-                        appearance=APPEARANCE_PATH.name,
-                        appearance_urdf_sha256=sha256(APPEARANCE_PATH.read_bytes()).hexdigest(),
+                        base_frame=BASE_LINK, gripper_frame=TCP_LINK,
+                        appearance=self.model.appearance_path.name,
+                        appearance_urdf_sha256=self.model.appearance_sha256,
                         camera=str(self.sensor.camera.GetPath()), depth_type="distance_to_image_plane",
                         depth_unit="m", reference_point_base=self.reference.tolist(), holdout_ids=self.holdouts,
                         started_utc=self.started, finished_utc=datetime.now(timezone.utc).isoformat(),
@@ -152,6 +153,7 @@ class RoundCamera:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    add_robot_argument(parser)
     parser.add_argument("--trial", required=True, type=Path)
     parser.add_argument("--seeds", nargs="+", required=True, type=int)
     parser.add_argument("--methods", choices=METHODS, nargs="+", required=True)
@@ -167,7 +169,7 @@ def main():
     rule = json.loads(config_path.read_text(encoding="utf-8-sig")).get("online_quality_rule") if config_path.is_file() else None
     if args.quality_alarm:
         from .quality_alarm_log import RunAlarms
-    with IsaacCamera(headless=True, depth=True) as sensor:
+    with IsaacCamera(headless=True, depth=True, robot_version=args.robot_version) as sensor:
         for seed in args.seeds:
             directory = trial / "captures" / f"seed_{seed}"
             camera = RoundCamera(sensor, directory, seed, args.methods, args.budget)
@@ -176,6 +178,7 @@ def main():
             for method in args.methods:
                 print(f"LIVE_METHOD {seed} {method}", flush=True)
                 options = argparse.Namespace(method=method, backend="isaac-live", budget=args.budget, seed=seed,
+                                             robot_version=args.robot_version,
                                              comparison=True, dataset=None, scene_seed=seed,
                                              output=trial / "runs" / f"seed_{seed}", progress_json=False,
                                              online_quality_rule=rule)

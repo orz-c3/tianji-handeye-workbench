@@ -7,10 +7,12 @@ from pathlib import Path
 
 import numpy as np
 from .experiment import METHODS, NBV_METHODS, RGBD_METHODS, ROOT, run
+from .robot_versions import add_robot_argument
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    add_robot_argument(p)
     p.add_argument("--backend", choices=["auto", "replay", "pinhole"], default="auto")
     p.add_argument("--solver", choices=["park", "cvg25"], help="Legacy option for paired policy runs")
     inputs = p.add_mutually_exclusive_group()
@@ -38,7 +40,7 @@ def main():
     args.output = dest
     rows = []
     metrics = ["translation_mm", "rotation_deg", "heldout_rmse_px"]
-    fields = ["model_id", "urdf_sha256", "method", "policy", "solver", "seed", "backend", "successes",
+    fields = ["robot_version", "model_id", "urdf_sha256", "method", "policy", "solver", "seed", "backend", "successes",
               "heldout_successes", *metrics]
     if args.solver == "cvg25" or grid_methods.intersection(selections):
         fields.extend(["depth_scale", "registration_rmse_m"])

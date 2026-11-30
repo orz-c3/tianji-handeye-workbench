@@ -55,6 +55,26 @@ class OnlineGateTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 OnlineQuality(rule)
 
+    def test_scored_sample_interval_and_legacy_snapshot(self):
+        gate = dict(min_samples=4, margin=.005)
+        legacy = OnlineQuality({"p": gate, "r": gate})
+        self.assertEqual(legacy.rule, {"p": gate, "r": gate})
+        mixed = OnlineQuality({"p": dict(gate, check_interval=1), "r": gate})
+        trace = []
+        for sample in range(1, 9):
+            score = dict(n_scored=sample, delta=.2, mean_delta=.2, last4_delta=.2,
+                         both_size_bins=sample >= 5, class_balance_ok=True)
+            trace.append(dict(attempt=sample + 7, p=score, r=score))
+        self.assertEqual(first_trigger(trace, "p", mixed.rule["p"]), 12)
+        self.assertEqual(first_trigger(trace, "r", mixed.rule["r"]), 15)
+        self.assertEqual(first_trigger(trace, "p", legacy.rule["p"]), 15)
+
+    def test_invalid_check_interval(self):
+        gate = dict(min_samples=4, margin=.005)
+        for invalid in (0, -1, 1.5, True):
+            with self.subTest(interval=invalid), self.assertRaises(ValueError):
+                OnlineQuality({"p": dict(gate, check_interval=invalid), "r": gate})
+
     def test_repeated_view_success_never_opens_gate(self):
         model = OnlineQuality({head: candidate_rules(head)[0] for head in ("p", "r")})
         tcp = np.eye(4)

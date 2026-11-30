@@ -5,23 +5,26 @@ import json
 from xml.etree import ElementTree as ET
 
 import numpy as np
-from .kinematics import URDF_PATH, _transform
+from .kinematics import _transform
+from .robot_versions import get_robot_version
 
 
-MESH_DIR = URDF_PATH.parent / "meshes"
+# The original 809 assembly can still be regenerated from its verified shells.
+ORIGINAL = get_robot_version("809")
+MESH_DIR = ORIGINAL.urdf_path.parent / "meshes"
 SOURCES = json.loads((MESH_DIR / "sources.json").read_text(encoding="utf-8"))
 VERIFIED = {item["link"]: item for item in SOURCES["meshes"]}
-APPEARANCE_PATH = URDF_PATH.with_name("tianji_full_appearance.urdf")
+APPEARANCE_PATH = get_robot_version().appearance_path
 
 
-def mesh_status():
-    return "DAX 整机外观 · 天机 V4 双臂 · 第 3 节外壳及腕端按安装位适配"
+def mesh_status(robot_version=None):
+    return f"DAX X7-EDU 机身 · 天机 M6 CCS {get_robot_version(robot_version).version} 双臂"
 
 
-def _mesh_triangles(link, geometry):
-    path = (APPEARANCE_PATH.parent / geometry.get("filename")).resolve()
+def _mesh_triangles(model, link, geometry):
+    path = (model.appearance_path.parent / geometry.get("filename")).resolve()
     data = path.read_bytes()
-    if link in VERIFIED:
+    if model.version == "809" and link in VERIFIED:
         item = VERIFIED[link]
         if path != MESH_DIR / item["file"] or sha256(data).hexdigest() != item["sha256"]:
             raise ValueError(f"STL differs from verified source for {link}: {path}")
@@ -36,19 +39,19 @@ def build_appearance():
     from .arm_appearance import arm_elements, build_upper_arms
 
     build_upper_arms()
-    tree = ET.parse(URDF_PATH.with_name("tianji_verified_meshes.urdf"))
+    tree = ET.parse(ORIGINAL.urdf_path.with_name("tianji_verified_meshes.urdf"))
     links = {link.get("name"): link for link in tree.findall("link")}
     for name in ("Link_Base", "Link_Stand"):
         for visual in links[name].findall("visual"):
             links[name].remove(visual)
     # The CAD mounting poses for the fixed chassis, wheels and grippers
     # are expressed directly in the named Tianji link frames.
-    for mount in ET.parse(URDF_PATH.parent / "appearance" / "mounts.xml").findall("link"):
+    for mount in ET.parse(ORIGINAL.urdf_path.parent / "appearance" / "mounts.xml").findall("link"):
         links[mount.get("name")].extend(mount.findall("visual"))
     for owner, visual in arm_elements():
         links[owner].append(visual)
     ET.indent(tree, space="  ")
-    tree.write(APPEARANCE_PATH, encoding="utf-8", xml_declaration=True)
+    tree.write(ORIGINAL.appearance_path, encoding="utf-8", xml_declaration=True)
 
 
 def _vector(text):
@@ -61,6 +64,24 @@ def _box(size):
     quads = np.array([[3, 2, 1, 0], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5],
                       [2, 3, 7, 6], [3, 0, 4, 7]])
     return corners[quads[:, [[0, 1, 2], [0, 2, 3]]]].reshape(-1, 3, 3)
+
+
+def _sphere(radius):
+    # A closed UV sphere for URDF markers such as the 696 left TCP.
+    latitude = np.linspace(-np.pi / 2, np.pi / 2, 9)[1:-1, None]
+    longitude = np.arange(16) * (2 * np.pi / 16)
+    x = np.cos(latitude) * np.cos(longitude)
+    y = np.cos(latitude) * np.sin(longitude)
+    rings = radius * np.stack((x, y, np.broadcast_to(np.sin(latitude), x.shape)), axis=-1)
+    next_ring_point = np.roll(rings, -1, axis=1)
+    lower, upper = rings[:-1], rings[1:]
+    sides = (np.stack((lower, next_ring_point[:-1], upper), axis=-2),
+             np.stack((upper, next_ring_point[:-1], next_ring_point[1:]), axis=-2))
+    south = np.broadcast_to([0, 0, -radius], rings[0].shape)
+    north = np.broadcast_to([0, 0, radius], rings[-1].shape)
+    caps = (np.stack((south, next_ring_point[0], rings[0]), axis=-2),
+            np.stack((north, rings[-1], next_ring_point[-1]), axis=-2))
+    return np.concatenate([faces.reshape(-1, 3, 3) for faces in (*sides, *caps)])
 
 
 def _cylinder(start, end, radius):
@@ -79,10 +100,11 @@ def _cylinder(start, end, radius):
         (np.broadcast_to(end, b.shape), b, b1))])
 
 
-@lru_cache(maxsize=1)
-def visual_parts():
+@lru_cache(maxsize=2)
+def visual_parts(robot_version=None):
     """Return (link name, local triangles in metres, RGB) for each present visual."""
-    robot = ET.parse(APPEARANCE_PATH)
+    model = get_robot_version(robot_version)
+    robot = ET.parse(model.appearance_path)
     parts = []
     for link in robot.findall("link"):
         name = link.get("name")
@@ -92,9 +114,11 @@ def visual_parts():
             origin = visual.find("origin")
             pose = _transform(_vector(origin.get("rpy")), _vector(origin.get("xyz")))
             if geometry.tag == "mesh":
-                faces = _mesh_triangles(name, geometry)
+                faces = _mesh_triangles(model, name, geometry)
             elif geometry.tag == "box":
                 faces = _box(_vector(geometry.get("size")))
+            elif geometry.tag == "sphere":
+                faces = _sphere(float(geometry.get("radius")))
             elif geometry.tag == "cylinder":
                 half = float(geometry.get("length")) / 2
                 faces = _cylinder([0, 0, -half], [0, 0, half], float(geometry.get("radius")))

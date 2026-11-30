@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from handeye.kinematics import RobotModel
+from handeye.robot_versions import get_robot_version
 from handeye.vision import cv2
 from .generalization_scene import SCENARIOS, fixture_poses
 from .generalization_verify import check_holdout, reconstruct
@@ -74,7 +75,7 @@ def check_gates(rows, rule):
             numeric_match(head["last4_delta"], recent, f"{name} recent loss at {shot}")
             gate = rule[name]
             if gate is not None and first[name] is None and delta is not None and balance and both:
-                if (n >= gate["min_samples"] and (n - gate["min_samples"]) % 4 == 0
+                if (n >= gate["min_samples"] and (n - gate["min_samples"]) % gate.get("check_interval", 4) == 0
                         and avg > gate["margin"] and recent > 0):
                     first[name] = shot
         require(event["triggered_at"] == first and
@@ -146,8 +147,11 @@ def check_arm(path, run, base, common, held, get_frame, robot, truth):
 
 
 def verify(trial, scenes, seeds, arms):
-    robot = RobotModel()
     config = read(trial / "online_protocol.json")
+    model = get_robot_version(config.get("robot_version", "809"))
+    require(config["urdf_sha256"] == model.urdf_sha256 and
+            ("model_id" not in config or model.matches(config)), "Robot identity differs from the trial")
+    robot = RobotModel(robot_version=model)
     budget = config["budget"]
     totals = dict(attempts=0, unique_training_frames=0, holdout_frames=0, checkpoints=0)
     details = []
@@ -170,7 +174,10 @@ def verify(trial, scenes, seeds, arms):
 
             for arm in arms:
                 path = directory / arm / "run.json"
-                result = check_arm(path, read(path), base, (scene, seed, config["backend"], budget),
+                run = read(path)
+                if "robot_version" in config:
+                    require(model.matches(run), f"Robot identity differs at {path}")
+                result = check_arm(path, run, base, (scene, seed, config["backend"], budget),
                                    held, frame, robot, truth)
                 details.append(result)
                 totals["attempts"] += budget
@@ -179,7 +186,7 @@ def verify(trial, scenes, seeds, arms):
             totals["holdout_frames"] += len(held[0])
     maximum = {name: max((cp["error"][name] for arm in details for cp in arm["checkpoints"]
                           if cp["error"][name] is not None), default=None) for name in METRICS}
-    return dict(verified=True, backend=config["backend"], budget=budget, scenes=list(scenes), seeds=list(seeds),
+    return dict(verified=True, **model.metadata(), backend=config["backend"], budget=budget, scenes=list(scenes), seeds=list(seeds),
                 arms=list(arms), completed_trajectories=len(details), opencv=cv2.__version__, **totals,
                 target=dict(translation_mm=TARGET_MM, rotation_deg=TARGET_DEG),
                 max_reconstruction_difference=maximum, cells=details)

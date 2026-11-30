@@ -9,6 +9,7 @@ import numpy as np
 from handeye.crv_board_pose import refine
 from handeye.experiment import fit, reprojection_rmse
 from handeye.kinematics import RobotModel
+from experiments.robot_809 import ROBOT_809
 from handeye.policies import Candidate, project
 from handeye.vision import BOARD_SIZE_M, IMAGE_SIZE, K, cv2, pose_error
 from .analyze import recorded_multi_methods
@@ -146,7 +147,7 @@ def verify(trial):
     if (config["budget"] != CHECKPOINTS[-1]
             or not scenes or not seeds or len(set(scenes)) != len(scenes) or len(set(seeds)) != len(seeds)):
         raise ValueError("Inconsistent protocol for the generalization test")
-    robot = RobotModel()
+    robot = RobotModel(robot_version=ROBOT_809)
     cells = []
     held_commands_by_seed = {}
     training_images = heldout_images = usable_heldouts = 0

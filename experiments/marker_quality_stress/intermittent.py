@@ -13,6 +13,7 @@ from experiments.marker_image_quality.model import MODEL, corner_weights
 from handeye.crv_board_pose import refine
 from handeye.experiment import fit, measure, reprojection_rmse
 from handeye.kinematics import RobotModel
+from experiments.robot_809 import ROBOT_809
 from handeye.policies import Candidate
 from handeye.vision import K, cv2, pose_error
 from .conditions import _fixture
@@ -109,7 +110,7 @@ def main():
     for name, digest in primary["code"].items():
         if fingerprint(ROOT / name) != digest:
             raise ValueError(f"Changed source experiment dependency {name}")
-    robot = RobotModel()
+    robot = RobotModel(robot_version=ROBOT_809)
     records = [compare_seed(args.trial, seed, robot) for seed in SEEDS]
     summary = {str(shot): {metric: summarize(records, shot, metric, margin)
                            for metric, margin in primary["margins"].items()} for shot in CHECKPOINTS}

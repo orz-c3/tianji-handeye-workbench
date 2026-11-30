@@ -4,21 +4,20 @@ Transforms T_A_B map column vectors from frame B into A. Poses and dimensions
 use metres. Joint angles use radians. Base is Link_Base. The gripper pose is the left TCP from the source URDF.
 """
 from dataclasses import dataclass
-from pathlib import Path
-from hashlib import sha256
 from xml.etree import ElementTree as ET
 
 import numpy as np
+from .robot_versions import get_robot_version
 
 
 BASE_LINK = "Link_Base"
 TCP_LINK = "TCP_Link_L"
-MODEL_ID = "tianji_m6_v4"
+MODEL_ID = get_robot_version().model_id
 LEFT_JOINTS = tuple(f"Joint{i}_L" for i in range(1, 8))
 # The right elbow is parked inside its URDF limits for all observations.
 RIGHT_PARK = (0., -.8, 0., -1.2, 0., 0., 0.)
-URDF_PATH = Path(__file__).resolve().parents[1] / "Tianji" / "tianji.urdf"
-URDF_SHA256 = sha256(URDF_PATH.read_bytes()).hexdigest()
+URDF_PATH = get_robot_version().urdf_path
+URDF_SHA256 = get_robot_version().urdf_sha256
 
 
 def _transform(rpy=(0., 0., 0.), xyz=(0., 0., 0.)):
@@ -67,8 +66,10 @@ class _Joint:
 
 
 class RobotModel:
-    def __init__(self, urdf_path=None):
-        tree = ET.parse(URDF_PATH if urdf_path is None else urdf_path)
+    def __init__(self, urdf_path=None, *, robot_version=None):
+        if urdf_path is not None and robot_version is not None:
+            raise ValueError("Specify either urdf_path or robot_version")
+        tree = ET.parse(get_robot_version(robot_version).urdf_path if urdf_path is None else urdf_path)
         children = {}
         for node in tree.findall("joint"):
             origin = node.find("origin")

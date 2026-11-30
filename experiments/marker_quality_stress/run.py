@@ -17,6 +17,7 @@ from experiments.marker_quality.run import scene_geometry
 from handeye.experiment import Episode, reprojection_rmse
 from handeye.isaac_scene import IsaacCamera
 from handeye.kinematics import RobotModel
+from experiments.robot_809 import ROBOT_809
 from handeye.vision import K, detect_corners, pose_error
 from .conditions import CONDITIONS, degrade
 
@@ -172,8 +173,8 @@ def main():
             raise ValueError("Existing output has a different protocol")
     else:
         write(path, config)
-    robot = RobotModel()
-    with (nullcontext(None) if args.replay else IsaacCamera(headless=True, depth=False)) as sensor:
+    robot = RobotModel(robot_version=ROBOT_809)
+    with (nullcontext(None) if args.replay else IsaacCamera(headless=True, depth=False, robot_version=ROBOT_809)) as sensor:
         for seed in args.seeds:
             fixture = SEED_FIXTURE[seed]
             truth, board = scene_geometry(trial / "fixtures", fixture, sensor)

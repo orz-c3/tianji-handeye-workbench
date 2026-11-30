@@ -7,9 +7,9 @@ from pathlib import Path
 import numpy as np
 
 from handeye.experiment import measure, save_image
-from handeye.isaac_scene import IsaacCamera, SCENE
-from handeye.kinematics import RobotModel, URDF_SHA256
-from handeye.model_geometry import APPEARANCE_PATH
+from handeye.isaac_scene import IsaacCamera
+from handeye.kinematics import RobotModel
+from experiments.robot_809 import ROBOT_809
 from handeye.policies import Candidate
 from handeye.vision import cv2
 from .generalization_scene import SCENARIOS, configure
@@ -63,8 +63,8 @@ def publish_protocol(root):
     protocol = dict(seeds=list(SEEDS), methods=list(QUALITY_METHODS), scenarios=list(SCENARIOS), budget=BUDGET,
                     checkpoints=[12, 24, 48], primary="paired mean translation error, mm",
                     exploratory_target=dict(translation_mm=0.05, rotation_deg=.01),
-                    holdouts_per_block=6, opencv=cv2.__version__, scene_sha256=fingerprint(SCENE), urdf_sha256=URDF_SHA256,
-                    appearance_sha256=fingerprint(APPEARANCE_PATH), code={p.name:fingerprint(p) for p in files})
+                    holdouts_per_block=6, opencv=cv2.__version__, scene_sha256=fingerprint(ROBOT_809.scene_path), urdf_sha256=ROBOT_809.urdf_sha256,
+                    appearance_sha256=ROBOT_809.appearance_sha256, code={p.name:fingerprint(p) for p in files})
     path = root/"protocol.json"
     if path.exists():
         if read(path) != protocol:
@@ -79,8 +79,8 @@ def main():
     args = cli.parse_args()
     trial = args.output.resolve()
     publish_protocol(trial)
-    robot = RobotModel()
-    with IsaacCamera(headless=True, depth=False) as camera:
+    robot = RobotModel(robot_version=ROBOT_809)
+    with IsaacCamera(headless=True, depth=False, robot_version=ROBOT_809) as camera:
         for scene_index, scene in enumerate(SCENARIOS):
             meta = configure(camera, scene)
             truth, board = camera.truth()

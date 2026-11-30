@@ -1,4 +1,4 @@
 {
-  "p": {"min_samples": 4, "margin": 0.005},
-  "r": {"min_samples": 4, "margin": 0.005}
+  "p": {"min_samples": 4, "margin": 0.005, "check_interval": 4},
+  "r": {"min_samples": 4, "margin": 0.005, "check_interval": 4}
 }

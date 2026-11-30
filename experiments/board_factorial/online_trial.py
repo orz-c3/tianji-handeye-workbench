@@ -7,10 +7,10 @@ from pathlib import Path
 import numpy as np
 
 from handeye.experiment import Episode, reprojection_rmse
-from handeye.isaac_scene import IsaacCamera, SCENE
-from handeye.kinematics import RobotModel, URDF_SHA256
-from handeye.model_geometry import APPEARANCE_PATH
+from handeye.isaac_scene import IsaacCamera
+from handeye.kinematics import RobotModel
 from handeye.policies import Candidate
+from handeye.robot_versions import ROBOT_VERSIONS, get_robot_version
 from handeye.vision import K, cv2, pose_error, render_board
 from .generalization import heldout_frames
 from .generalization_scene import SCENARIOS, configure, fixture_poses
@@ -43,7 +43,8 @@ class PinholeCamera:
         return cv2.cvtColor(image, cv2.COLOR_GRAY2RGB), tcp
 
 
-def protocol(directory, backend, budget):
+def protocol(directory, backend, budget, robot_version="809"):
+    model = get_robot_version(robot_version)
     files = [
         HERE / f"{name}.py" for name in
         ("online_trial", "online_quality", "policy", "pool", "generalization", "generalization_scene", "run")
@@ -51,8 +52,8 @@ def protocol(directory, backend, budget):
     files += [ROOT / "handeye" / f"{name}.py" for name in
               ("experiment", "crv_board_pose", "isaac_scene", "vision", "kinematics")]
     data = dict(backend=backend, budget=budget, full_board=False, holdout_count=6,
-                scene_sha256=fingerprint(SCENE), urdf_sha256=URDF_SHA256,
-                appearance_sha256=fingerprint(APPEARANCE_PATH), cv2=cv2.__version__,
+                **model.metadata(), scene_sha256=fingerprint(model.scene_path),
+                appearance_sha256=model.appearance_sha256, cv2=cv2.__version__,
                 source_hashes={path.relative_to(ROOT).as_posix(): fingerprint(path) for path in files})
     path = directory / "online_protocol.json"
     if path.exists():
@@ -156,6 +157,8 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--output", type=Path, required=True)
     cli.add_argument("--backend", choices=("isaac", "pinhole"), default="isaac")
+    cli.add_argument("--robot-version", choices=ROBOT_VERSIONS, default="809",
+                     help="DAX-mounted Marvin arm used throughout this experiment (default: 809)")
     cli.add_argument("--seeds", nargs="+", type=int, required=True)
     cli.add_argument("--scenes", nargs="+", choices=SCENARIOS, default=SCENARIOS)
     cli.add_argument("--budget", type=int, default=48, choices=range(1, 49), metavar="1..48")
@@ -172,9 +175,10 @@ def main():
             cli.error(f"Expected p and r rules for arm {name}")
         OnlineQuality(rule)
     directory = args.output.resolve()
-    protocol(directory, args.backend, args.budget)
-    robot = RobotModel()
-    with (IsaacCamera(headless=True, depth=False) if args.backend == "isaac" and not args.replay
+    model = get_robot_version(args.robot_version)
+    protocol(directory, args.backend, args.budget, model)
+    robot = RobotModel(robot_version=model)
+    with (IsaacCamera(headless=True, depth=False, robot_version=model) if args.backend == "isaac" and not args.replay
           else nullcontext(None)) as sensor:
         for scene in args.scenes:
             truth = save_truth(directory, scene, sensor, args.backend)
@@ -185,7 +189,7 @@ def main():
                     raise FileNotFoundError(f"No held-out capture for replay: {destination}")
                 held, test, digest = heldout_frames(camera, robot, seed, destination / "holdout")
                 source = SharedCamera(camera, destination / "frames", build_pool(robot, seed), held)
-                common = dict(seed=seed, scene=scene, budget=args.budget, backend=args.backend,
+                common = dict(**model.metadata(), seed=seed, scene=scene, budget=args.budget, backend=args.backend,
                               holdout_sha256=digest, usable_holdout_ids=[obs.view.id for obs in test])
                 baseline = get_arm(destination, robot, source, test, truth, common, "baseline", SHADOW, None)
                 for name, rule in rules.items():

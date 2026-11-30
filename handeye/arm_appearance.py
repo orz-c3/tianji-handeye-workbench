@@ -9,9 +9,11 @@ from xml.etree import ElementTree as ET
 
 import numpy as np
 
-from .kinematics import URDF_PATH, _transform
+from .kinematics import _transform
+from .robot_versions import get_robot_version
 
 
+URDF_PATH = get_robot_version("809").urdf_path
 MODEL_DIR = URDF_PATH.parent
 # Distance along parent +Y to joint 3 in the source 696 arm, in metres.
 SOURCE_JOINT3_Y = .287

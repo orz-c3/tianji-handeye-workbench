@@ -16,7 +16,7 @@ from .capture_cvg25_pairs import COMPARISON_DESTINATION, DESTINATION, SEEDS
 from .cvg25_nbv import DEPTH_SIGMA_M, PIXEL_SIGMA_PX
 from .experiment import (ARM_METHODS, BOARD_POOL_IDS, BOARD_POSE_METHOD, BOARD_POSE_VARIANTS,
                          DEFAULT_GRID_METHODS, DEFAULT_RESULTS, GRID_METHODS, METHODS, RGBD_METHODS, ROOT, run)
-from .kinematics import MODEL_ID, URDF_SHA256
+from .robot_versions import add_robot_argument, get_robot_version
 from .method_labels import CRV_LABELS
 from .vision import cv2
 from experiments.board_factorial.policy import ONLINE_METHOD
@@ -75,7 +75,7 @@ def saved_dataset_id(root):
 
 
 def capture_fresh(isaac, seeds, capture_root, trial, methods, budget, selected_only, model_env=None,
-                  *, quality_alarm=False):
+                  *, quality_alarm=False, robot_version=None):
     prefix = {str(seed): (f"第 {index}/{len(seeds)} 组 · " if len(seeds) > 1 else "")
               for index, seed in enumerate(seeds, start=1)}
     if selected_only:
@@ -84,6 +84,7 @@ def capture_fresh(isaac, seeds, capture_root, trial, methods, budget, selected_o
     else:
         command = [str(isaac / "python.bat"), "-m", "handeye.capture_cvg25_pairs",
                    "--output", str(capture_root), "--seeds", *map(str, seeds)]
+    command.extend(["--robot-version", get_robot_version(robot_version).version])
     if quality_alarm:
         command.append("--quality-alarm")
     with (trial / "isaac.log").open("w", encoding="utf-8") as log:
@@ -113,13 +114,16 @@ def capture_fresh(isaac, seeds, capture_root, trial, methods, budget, selected_o
             raise RuntimeError(f"Isaac 采集退出码为 {code}，详细记录见 {log.name}")
 
 
-def round_dataset(root, seed, methods, budget):
+def round_dataset(root, seed, methods, budget, robot_version=None):
     """Resolve a selected bank, a result's capture folder, or a single seed directory."""
     directory = next((p for p in (root, root/f"seed_{seed}", root/"captures"/f"seed_{seed}")
                       if (p/"manifest.json").is_file()), None)
     if directory is None:
         raise FileNotFoundError(f"找不到该组观测，请选择已保存的图库或重新采图：{root}")
     data = json.loads((directory/"manifest.json").read_text(encoding="utf-8-sig"))
+    model = get_robot_version(robot_version)
+    if not model.matches(data):
+        raise ValueError(f"所选图库与 {model.version} 机械臂的型号或 URDF 指纹不匹配：{directory}")
     if data.get("seed") != seed:
         raise ValueError("所选图库的观测标识与请求的数据集不匹配。")
     ids = [v["id"] for v in data["views"]]
@@ -153,9 +157,10 @@ def round_dataset(root, seed, methods, budget):
     return directory
 
 
-def observation_bank(output, methods, budget, seeds):
+def observation_bank(output, methods, budget, seeds, robot_version=None):
     """Find a completed live experiment that recorded the requested observation-driven run."""
     roots = {output.resolve(), (DEFAULT_RESULTS / "paired").resolve()}
+    model = get_robot_version(robot_version)
     configs = sorted((p for root in roots for p in root.glob("*/run_config.json")),
                      key=lambda p: p.parent.name, reverse=True)
     for path in configs:
@@ -169,21 +174,22 @@ def observation_bank(output, methods, budget, seeds):
         if recorded_budget == 48:
             prefix_methods.update(GRID_METHODS)
         short_replay = set(methods) <= prefix_methods
-        if (config.get("status") == "completed" and config.get("backend") == "isaac-live"
+        if (model.matches(config) and config.get("status") == "completed" and config.get("backend") == "isaac-live"
                 and set(methods).issubset(config["methods"])
                 and (recorded_budget == budget or (recorded_budget > budget and short_replay))
                 and set(seeds or ()).issubset(config["seeds"]) and (path.parent / "captures").is_dir()):
             candidate = path.parent / "captures"
             try:
                 for seed in seeds or [saved_dataset_id(candidate)]:
-                    round_dataset(candidate, seed, methods, budget)
+                    round_dataset(candidate, seed, methods, budget, model)
             except (ValueError, FileNotFoundError):
                 continue
             return candidate
-    raise FileNotFoundError("未找到与所选动态视点方法匹配的实时实验。请重新采图或指定已有实验图库。")
+    raise FileNotFoundError(f"未找到与 {model.version} 机械臂、所选方法和预算匹配的图库。请实时采图或指定已有图库。")
 
 
 def experiment(args):
+    model = get_robot_version(getattr(args, "robot_version", None))
     methods = list(args.methods)
     if not 1 <= len(methods) <= 4 or len(set(methods)) != len(methods) or not set(methods) <= set(METHODS):
         raise ValueError("请选择一至四个不同的方法")
@@ -201,10 +207,12 @@ def experiment(args):
     if args.backend == "replay":
         if args.captures:
             replay_root = args.captures.resolve()
-        elif set(methods).intersection((*BOARD_POSE_VARIANTS, "dvqf")):
-            replay_root = observation_bank(args.output, methods, budget, getattr(args, "seeds", None))
         else:
-            replay_root = (COMPARISON_DESTINATION if include_arm else DESTINATION).resolve()
+            bank = model.dataset_path(COMPARISON_DESTINATION if include_arm else DESTINATION)
+            if set(methods).intersection((*BOARD_POSE_VARIANTS, "dvqf")) or not bank.is_dir():
+                replay_root = observation_bank(args.output, methods, budget, getattr(args, "seeds", None), model)
+            else:
+                replay_root = bank.resolve()
     if getattr(args, "seeds", None) is None:
         seeds = (saved_dataset_id(replay_root) if replay_root is not None else SEEDS[0],)
     else:
@@ -220,7 +228,7 @@ def experiment(args):
     config = dict(schema_version=2, status="running", started_at=timestamp(), backend=args.backend,
                   capture_root=str(capture_root) if capture_root else None, seeds=seeds, methods=methods,
                   budget=budget, heldout_per_seed=6, quality_alarm=quality_alarm,
-                  model_id=MODEL_ID, urdf_sha256=URDF_SHA256,
+                  **model.metadata(),
                   sigma_pixel_px=PIXEL_SIGMA_PX, sigma_axial_depth_m=DEPTH_SIGMA_M,
                   solvers={m:("AX=XB + nonlinear refinement" if m == "dvqf" else
                               "Park-Martin + joint corner reprojection" if m in (BOARD_POSE_METHOD, *BOARD_POSE_VARIANTS) else
@@ -254,19 +262,19 @@ def experiment(args):
         if {"crv_board_pose_quality", "crv_board_pose_quality_anneal"}.intersection(board_variants):
             from experiments.board_factorial.quality import MODEL
             filename = "board_quality_model.json"
-            original_trial = round_dataset(replay_root, seeds[0], methods, budget).parent.parent if replay_root else None
+            original_trial = round_dataset(replay_root, seeds[0], methods, budget, model).parent.parent if replay_root else None
             config["board_quality_model"] = snapshot_model(trial, filename, MODEL, "board_quality_model", original_trial)
             model_env["HAND_EYE_BOARD_QUALITY_MODEL"] = str(trial / filename)
         if ONLINE_METHOD in methods:
             from experiments.board_factorial.online_quality import OnlineQuality, load_rule
             if replay_root is not None:
-                dataset = round_dataset(replay_root, seeds[0], methods, budget)
+                dataset = round_dataset(replay_root, seeds[0], methods, budget, model)
                 manifest = json.loads((dataset / "manifest.json").read_text(encoding="utf-8-sig"))
                 if "online_quality_rule" not in manifest:
                     raise ValueError("所选图库缺少在线质量评估启用规则。")
                 rule = manifest["online_quality_rule"]
             else:
-                path = getattr(args, "online_rule", None) or Path(__file__).with_name("online_quality_default.json")
+                path = getattr(args, "online_rule", None) or model.online_quality_rule_path
                 rule = load_rule(path)
             config["online_quality_rule"] = OnlineQuality(rule).rule
             relative = "experiments/board_factorial/online_quality.py"
@@ -276,7 +284,7 @@ def experiment(args):
         if "cvg25_dvqf" in methods:
             method_sources.append("dvqf_grid")
         for name in ("paired_experiment","experiment","cvg25","cvg25_views","cvg25_nbv",*method_sources,"vision","kinematics","capture_selected",
-                     "policies","model_geometry","isaac_scene","capture_cvg25_pairs","cvg25_gain_audit","paired_report"):
+                     "policies","model_geometry","robot_versions","isaac_scene","capture_cvg25_pairs","cvg25_gain_audit","paired_report"):
             config["source_sha256"][name] = sha256(Path(__file__).with_name(name+".py").read_bytes()).hexdigest()
         selected_live = args.backend == "isaac-live" and (not set(methods) <= set(GRID_METHODS)
                                                          or budget < 48 or len(methods) == 1)
@@ -288,11 +296,11 @@ def experiment(args):
         if args.backend == "isaac-live":
             progress("正在启动 Isaac，重新采集实验数据")
             capture_fresh(isaac, seeds, capture_root, trial, methods, budget, selected_live, model_env,
-                          quality_alarm=quality_alarm)
+                          quality_alarm=quality_alarm, robot_version=model)
         datasets = {}
         if capture_root is not None:
             for seed in seeds:
-                datasets[seed] = round_dataset(capture_root, seed, methods, budget)
+                datasets[seed] = round_dataset(capture_root, seed, methods, budget, model)
                 config["manifests_sha256"][str(seed)] = sha256((datasets[seed]/"manifest.json").read_bytes()).hexdigest()
         if "custom" in methods:
             config["source_sha256"]["my_policy"] = sha256((ROOT/"my_policy.py").read_bytes()).hexdigest()
@@ -315,7 +323,7 @@ def experiment(args):
                         directory = summaries[0].parent
                     else:
                         options = argparse.Namespace(method=method, backend="replay" if capture_root else "pinhole",
-                                                     budget=budget, seed=seed, comparison=True,
+                                                     budget=budget, seed=seed, comparison=True, robot_version=model.version,
                                                      dataset=datasets.get(seed), scene_seed=seed,
                                                      output=output, progress_json=False,
                                                      board_quality_model_path=model_env.get("HAND_EYE_BOARD_QUALITY_MODEL"),
@@ -345,6 +353,7 @@ def experiment(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    add_robot_argument(parser)
     parser.add_argument("--backend", choices=("isaac-live","replay","pinhole"), default="isaac-live")
     parser.add_argument("--methods", choices=METHODS, nargs="+", default=DEFAULT_GRID_METHODS)
     parser.add_argument("--budget", type=int, default=48)

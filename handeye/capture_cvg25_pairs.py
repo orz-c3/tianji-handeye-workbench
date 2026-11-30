@@ -1,7 +1,6 @@
 """Acquire matched RGB-D banks for fixed-grid and variable-pose calibration methods."""
 import argparse
 from datetime import datetime, timezone
-from hashlib import sha256
 import json
 from pathlib import Path
 
@@ -9,8 +8,8 @@ import numpy as np
 
 from .cvg25_views import grid_views
 from .isaac_scene import IsaacCamera
-from .kinematics import BASE_LINK, MODEL_ID, RobotModel, TCP_LINK, T_BASE_BOARD, URDF_SHA256
-from .model_geometry import APPEARANCE_PATH
+from .kinematics import BASE_LINK, RobotModel, TCP_LINK, T_BASE_BOARD
+from .robot_versions import add_robot_argument, get_robot_version
 from .vision import BOARD_SIZE_M, cv2
 
 
@@ -58,10 +57,10 @@ def capture_round(camera, grid, robot, seed, directory, *, include_arm=False, qu
         dict(T_gripper_camera=x.tolist(), T_base_board=board.tolist()), indent=2), encoding="utf-8")
     reference = T_BASE_BOARD @ [BOARD_SIZE_M[0]/2, BOARD_SIZE_M[1]/2, 0., 1.]
     acquisition = "method_comparison" if include_arm else "cvg25_grid"
-    manifest = dict(source="isaac-rtx", acquisition=acquisition, model_id=MODEL_ID,
-                    urdf_sha256=URDF_SHA256, base_frame=BASE_LINK, gripper_frame=TCP_LINK,
-                    appearance=APPEARANCE_PATH.name,
-                    appearance_urdf_sha256=sha256(APPEARANCE_PATH.read_bytes()).hexdigest(),
+    model = camera.model
+    manifest = dict(source="isaac-rtx", acquisition=acquisition, **model.metadata(),
+                    base_frame=BASE_LINK, gripper_frame=TCP_LINK,
+                    appearance=model.appearance_path.name, appearance_urdf_sha256=model.appearance_sha256,
                     camera=str(camera.camera.GetPath()), depth_type="distance_to_image_plane",
                     depth_unit="m", reference_point_base=reference[:3].tolist(),
                     seed=seed, started_utc=start, finished_utc=datetime.now(timezone.utc).isoformat(),
@@ -76,6 +75,7 @@ def capture_round(camera, grid, robot, seed, directory, *, include_arm=False, qu
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    add_robot_argument(parser)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--seeds", type=int, nargs="+", default=SEEDS[:1], help=argparse.SUPPRESS)
     parser.add_argument("--include-arm", action="store_true",
@@ -84,16 +84,19 @@ def main():
     args = parser.parse_args()
     if len(set(args.seeds)) != len(args.seeds) or min(args.seeds) < 0:
         parser.error("Use unique, non-negative seeds")
-    output = args.output or (COMPARISON_DESTINATION if args.include_arm else DESTINATION)
-    robot = RobotModel()
+    model = get_robot_version(args.robot_version)
+    output = args.output or model.dataset_path(COMPARISON_DESTINATION if args.include_arm else DESTINATION)
+    robot = RobotModel(robot_version=model)
     grid = grid_views(robot)
-    with IsaacCamera(headless=True, depth=True) as camera:
+    with IsaacCamera(headless=True, depth=True, robot_version=model) as camera:
         for seed in args.seeds:
             directory = output.resolve() / f"seed_{seed}"
             manifest = directory / "manifest.json"
             if manifest.is_file():
-                if args.include_arm and json.loads(manifest.read_text(encoding="utf-8-sig")).get(
-                        "acquisition") != "method_comparison":
+                recorded = json.loads(manifest.read_text(encoding="utf-8-sig"))
+                if not model.matches(recorded):
+                    raise FileExistsError(f"已有观测与所选的 {model.version} 型号不匹配：{directory}")
+                if args.include_arm and recorded.get("acquisition") != "method_comparison":
                     raise FileExistsError(f"Existing round has no arm-pose bank: {directory}")
                 print(f"Previously completed round {seed}", flush=True)
                 continue

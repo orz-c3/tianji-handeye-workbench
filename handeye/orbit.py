@@ -27,10 +27,10 @@ def shaded_triangles(vertices, colors):
     return faces, (np.concatenate(colors) * shade[:, None]).astype("uint8")
 
 
-@lru_cache(maxsize=1)
-def _scene_parts():
+@lru_cache(maxsize=2)
+def _scene_parts(robot_version):
     parts = [(name, faces, np.rint(255 * np.asarray(rgb)).astype("uint8"))
-             for name, faces, rgb in visual_parts()]
+             for name, faces, rgb in visual_parts(robot_version)]
     for row in range(6):
         for col in range(8):
             quad = np.array([[col, row, 0], [col+1, row, 0], [col+1, row+1, 0], [col, row+1, 0]]) * .025
@@ -41,9 +41,9 @@ def _scene_parts():
 
 
 class OrbitModel:
-    def __init__(self, q=None):
-        self.robot = RobotModel()
-        self.parts = _scene_parts()
+    def __init__(self, q=None, *, robot_version=None):
+        self.robot = RobotModel(robot_version=robot_version)
+        self.parts = _scene_parts(robot_version)
         self.floor = min(faces[:, :, 2].min() for name, faces, _ in self.parts if name == BASE_LINK)
         self.renderer = MeshRenderer.open()
         self.reset_view()
@@ -112,10 +112,13 @@ class OrbitModel:
 
 
 class OrbitPanel(ttk.Frame):
-    def __init__(self, parent, *, compact=False):
+    def __init__(self, parent, *, compact=False, robot_version=None):
         super().__init__(parent)
-        self.model = None if compact else OrbitModel()
-        self.q = None if compact else self.model.q
+        self.robot_version = robot_version
+        self.compact = compact
+        self.model = None
+        self.q = None
+        self.view = None
         self.image = None
         self.canvas = tk.Canvas(self, width=180 if compact else 420, height=110 if compact else 270,
                                 background="#e9f0f3", highlightthickness=0, cursor="hand2")
@@ -124,8 +127,9 @@ class OrbitPanel(ttk.Frame):
             footer = ttk.Frame(self)
             footer.pack(fill="x")
             ttk.Label(footer, text="左键环绕 · 滚轮缩放  |  蓝色为实验腕部相机，红色为固定相机").pack(side="left", padx=4)
-            ttk.Label(self, text=mesh_status(), wraplength=560).pack(anchor="w", padx=4)
             ttk.Button(footer, text="复位视角", command=self.reset).pack(side="right")
+            self.model_label = ttk.Label(self, text=mesh_status(robot_version))
+            self.model_label.pack(anchor="w", padx=4)
         self.pending = None
         self.anchor = (0, 0)
         self.canvas.bind("<ButtonPress-1>", self.press)
@@ -141,6 +145,20 @@ class OrbitPanel(ttk.Frame):
         if self.model is not None and self.model.renderer is not None:
             self.model.renderer.close()
         super().destroy()
+
+    def set_version(self, robot_version):
+        if robot_version == self.robot_version:
+            return
+        if self.model is not None:
+            self.view = self.model.yaw, self.model.pitch, self.model.zoom
+            self.q = self.model.q
+            if self.model.renderer is not None:
+                self.model.renderer.close()
+        self.robot_version = robot_version
+        self.model = None
+        if not self.compact:
+            self.model_label.configure(text=mesh_status(robot_version))
+        self.schedule()
 
     def reset(self):
         if self.model is not None:
@@ -184,13 +202,15 @@ class OrbitPanel(ttk.Frame):
             return
         width, height = self.canvas.winfo_width(), self.canvas.winfo_height()
         self.canvas.delete("all")
-        if self.q is None:
+        if self.q is None and self.compact:
             self.image = None
             self.canvas.create_text(width / 2, height / 2, text="此拍无关节姿态记录", fill="#4f6474")
             return
         if self.model is None:
-            self.model = OrbitModel(self.q)
-        elif not np.array_equal(self.q, self.model.q):
+            self.model = OrbitModel(self.q, robot_version=self.robot_version)
+            if self.view is not None:
+                self.model.yaw, self.model.pitch, self.model.zoom = self.view
+        elif self.q is not None and not np.array_equal(self.q, self.model.q):
             self.model.set_pose(self.q)
         image = self.model.render(width, height)
         self.image = ImageTk.PhotoImage(image, master=self.canvas)

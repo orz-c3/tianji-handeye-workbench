@@ -20,6 +20,7 @@ from experiments.board_factorial.quality import MODEL as FRAME_MODEL
 from experiments.board_factorial.run import read, rgb, write
 from experiments.board_factorial.verify import METRICS, ROOT
 from handeye.kinematics import RobotModel
+from experiments.robot_809 import ROBOT_809
 from handeye.policies import project
 from handeye.vision import K, cv2
 from .model import MODEL, corner_weights
@@ -159,7 +160,7 @@ def verify(trial):
     held_by_seed = {}
     samples, weights, errors = [], [], []
     counts = Counter()
-    robot = RobotModel()
+    robot = RobotModel(robot_version=ROBOT_809)
     for scene in scenes:
         records = read(trial / scene / "truth.json")
         truth, board = [rigid_pose(records[k]) for k in ("T_gripper_camera", "T_base_board")]

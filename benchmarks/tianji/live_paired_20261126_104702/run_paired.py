@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 from handeye.experiment import (HOLDOUT, measure, reprojection_rmse, run, save_image, write_json)
 from handeye.isaac_scene import IsaacCamera
 from handeye.kinematics import RobotModel
+from experiments.robot_809 import ROBOT_809
 from handeye.policies import Candidate
 
 SEEDS = [7, 19, 42, 71, 101, 137, 256, 401, 731, 2023]
@@ -21,8 +22,8 @@ BUDGET = 12
 
 
 def main():
-    robot = RobotModel()
-    with IsaacCamera(headless=True, depth=True) as camera:
+    robot = RobotModel(robot_version=ROBOT_809)
+    with IsaacCamera(headless=True, depth=True, robot_version=ROBOT_809) as camera:
         for index, seed in enumerate(SEEDS):
             unit = DEST / f"seed_{seed}"
             if (unit / "pair.json").is_file():
@@ -30,7 +31,8 @@ def main():
             summaries = {}
             for method in METHODS if index % 2 == 0 else reversed(METHODS):
                 args = argparse.Namespace(method=method, backend="isaac-live", dataset=None,
-                                          seed=seed, scene_seed=seed, budget=BUDGET, output=unit)
+                                          seed=seed, scene_seed=seed, budget=BUDGET, output=unit,
+                                          robot_version=ROBOT_809.version)
                 try:
                     directory = run(args, camera)
                 except RuntimeError:

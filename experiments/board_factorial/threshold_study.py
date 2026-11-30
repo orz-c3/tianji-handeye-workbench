@@ -50,7 +50,12 @@ def checked_holdout(directory):
 
 def load_runs(trial, protocol, split, rules):
     budget = protocol["budget"]
-    backend = read(trial / "online_protocol.json")["backend"]
+    acquisition = read(trial / "online_protocol.json")
+    backend = acquisition["backend"]
+    robot = {}
+    if "robot_version" in protocol:
+        checked(acquisition["robot_version"], protocol["robot_version"], "Acquired robot version")
+        robot = {k: acquisition[k] for k in ("robot_version", "model_id", "urdf_sha256")}
     for scene, seed in itertools.product(protocol["scenes"], protocol[split + "_seeds"]):
         directory = trial / scene / f"seed_{seed}"
         holdout = checked_holdout(directory / "holdout")
@@ -61,7 +66,7 @@ def load_runs(trial, protocol, split, rules):
             run = read(path)
             method = "crv_board_pose_anneal" if name == "baseline" else "crv_board_pose_online_quality_anneal"
             for field, expected in dict(seed=seed, scene=scene, arm=name, method=method, budget=budget,
-                                        backend=backend, rule=rule, holdout_sha256=holdout).items():
+                                        backend=backend, rule=rule, holdout_sha256=holdout, **robot).items():
                 checked(run[field], expected, f"{path} {field}")
             rows = run["rows"]
             checked(len(rows), budget, f"{path} length")

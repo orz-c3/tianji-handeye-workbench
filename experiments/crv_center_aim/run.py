@@ -8,9 +8,9 @@ import numpy as np
 from experiments.board_factorial.run import SharedCamera, fingerprint, read, rgb, true_margin, write
 from handeye.crv_board_pose import choose
 from handeye.experiment import CameraSource, Episode, measure, reprojection_rmse
-from handeye.isaac_scene import IsaacCamera, SCENE
-from handeye.kinematics import MODEL_ID, URDF_SHA256, RobotModel
-from handeye.model_geometry import APPEARANCE_PATH
+from handeye.isaac_scene import IsaacCamera
+from handeye.kinematics import RobotModel
+from experiments.robot_809 import ROBOT_809
 from handeye.policies import Candidate, project
 from handeye.vision import BOARD_SIZE_M, K, cv2, detect_corners, pose_error
 from .pool import paired_pools
@@ -92,14 +92,14 @@ def prepare_trial(output):
                                "successful PnP exposures", "measured visibility and detected corner counts"],
                     quality=False, annealing=False, full_board_constraint=False,
                     method_execution_order={str(s):list(o) for s,o in zip(SEEDS, permutations(METHODS), strict=True)},
-                    model_id=MODEL_ID, urdf_sha256=URDF_SHA256, appearance_sha256=fingerprint(APPEARANCE_PATH),
-                    scene_sha256=fingerprint(SCENE),
+                    model_id=ROBOT_809.model_id, urdf_sha256=ROBOT_809.urdf_sha256, appearance_sha256=ROBOT_809.appearance_sha256,
+                    scene_sha256=fingerprint(ROBOT_809.scene_path),
                     source_sha256={p.relative_to(ROOT).as_posix():fingerprint(p) for p in source_files})
     path = output / "protocol.json"
     if path.exists() and read(path) != protocol:
         raise ValueError("Choose a fresh output folder for a different protocol or algorithm")
     write(path, protocol)
-    robot = RobotModel()
+    robot = RobotModel(robot_version=ROBOT_809)
     for seed in SEEDS:
         path = output / f"seed_{seed}" / "pools.json"
         if not path.exists():
@@ -113,7 +113,7 @@ def prepare_trial(output):
 def run_seed(output, sensor, seed, order):
     folder = output / f"seed_{seed}"
     catalog = read(folder / "pools.json")
-    layout = CameraSource("pinhole", folder, seed, comparison=True)
+    layout = CameraSource("pinhole", folder, seed, comparison=True, robot_version=ROBOT_809)
     held = [v for v in layout.views if v.id in layout.fixed_test_ids]
     expected = [command(v) for v in layout.views if v.id not in layout.fixed_test_ids]
     if any(len(catalog[m]) != 48 for m in METHODS) or len(held) != 6:
@@ -145,7 +145,7 @@ def main():
     output = args.output.resolve()
     prepare_trial(output)
     if not args.prepare_only:
-        with IsaacCamera(headless=True, depth=False) as sensor:
+        with IsaacCamera(headless=True, depth=False, robot_version=ROBOT_809) as sensor:
             write(output/"runtime.json", dict(opencv=cv2.__version__, numpy=np.__version__))
             for seed, order in zip(SEEDS, permutations(METHODS), strict=True):
                 run_seed(output, sensor, seed, order)

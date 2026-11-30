@@ -8,8 +8,8 @@ from pathlib import Path
 import numpy as np
 
 from handeye.experiment import board_variant_pool
-from handeye.kinematics import MODEL_ID, RobotModel, URDF_SHA256
-from handeye.model_geometry import APPEARANCE_PATH
+from handeye.kinematics import RobotModel
+from experiments.robot_809 import ROBOT_809
 from .online_trial import BASELINE
 from .policy import ONLINE_METHOD
 
@@ -82,11 +82,12 @@ def convert(scene, seed, rule, robot, output):
     if len(cache) != len(list((raw / "frames").glob("*.json"))):
         raise ValueError(f"Unexpected extra frame records: {raw}")
     raw_protocol = read(RAW / "online_protocol.json")
-    if raw_protocol["urdf_sha256"] != URDF_SHA256:
+    if (raw_protocol["urdf_sha256"] != ROBOT_809.urdf_sha256
+            or raw_protocol["appearance_sha256"] != ROBOT_809.appearance_sha256):
         raise ValueError("Robot model differs from the raw captures")
     manifest = dict(source="isaac-rtx", acquisition="method_comparison", partial_bank=True,
-                    methods=list(selected), budget=48, seed=seed, model_id=MODEL_ID, urdf_sha256=URDF_SHA256,
-                    appearance=APPEARANCE_PATH.name, appearance_urdf_sha256=raw_protocol["appearance_sha256"],
+                    methods=list(selected), budget=48, seed=seed, **ROBOT_809.metadata(),
+                    appearance=ROBOT_809.appearance_path.name, appearance_urdf_sha256=raw_protocol["appearance_sha256"],
                     # Workbench uses this list only for a completeness check. Episode
                     # obtains the next action from the freshly recomputed policy.
                     selected_by_method=selected, online_quality_rule=rule, holdout_ids=holdout["holdout_ids"],
@@ -109,7 +110,7 @@ def main():
                         default=protocol["validation_seeds"])
     args = parser.parse_args()
     rule = read(STUDY / "validation_rules.json")["selected"]
-    robot = RobotModel()
+    robot = RobotModel(robot_version=ROBOT_809)
     for scene in args.scenes:
         for seed in args.seeds:
             convert(scene, seed, rule, robot, args.output.resolve())

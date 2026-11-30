@@ -11,22 +11,24 @@ python -m pip install -r requirements.txt
 python -m handeye.gui
 ```
 
+控制台的 **机械臂型号** 默认选中 **696**，也可以切回 **809**。两个型号都装在同一 DAX X7-EDU 底座上。切换后可在 **机器人预览** 中查看整机，或点 **查看 Isaac 场景**。实验按选中的型号计算关节位姿并采图。回放已有图库时，选择采集该图库的型号；本次加入 696 前保存的天机图库使用 809。命令行运行实验可用 `--robot-version 696` 或 `--robot-version 809`。
+
 1. 将 **主方法** 选为 **「CRV＋退火＋在线质量评估」**。单独运行时将 **副方法** 选为 **「无」**。要看在线评估带来的差异，将副方法选为 **「CRV＋退火（消融）」**。第三、第四方法保持「无」。
 2. **采图方式** 选 **「Isaac 实时采图（每次重新拍摄）」**。此模式使用 Isaac Sim 6.2，默认安装目录为 `D:\Isaac\Sim`，其他位置可通过 `ISAAC_SIM_PATH` 指定。只装了普通 Python 时，选 **「快速针孔仿真」** 即可试跑。
-3. **视点预算** 保留 **48**，点 **「运行实验」**。每种方法各有 48 次拍摄机会，检测失败也占一拍。实验台自动使用阶段五验证的启用门槛。「拍后质量告警」是供操作者查看异常原图的独立选项，可以保持关闭。
+3. **视点预算** 保留 **48**，点 **「运行实验」**。每种方法各有 48 次拍摄机会，检测失败也占一拍。新实验默认每累计 4 个可评分样本检查一次启用条件。「拍后质量告警」是供操作者查看异常原图的独立选项，可以保持关闭。
 4. 运行结束后，在 **「采图记录与逐步精度」** 逐拍对照两种方法的图像、手腕姿态与误差。点 **「打开实验报告」** 查看汇总。每次实验存入 `results/tianji/paired/` 下的独立目录，各方法的 `curve.csv` 保存逐拍误差，在线方法的 `online_quality.jsonl` 保存拍前预测、实测值和启用拍次。
 
 同一组 48 拍对照也可从命令行启动。将 `isaac-live` 改为 `pinhole` 即可运行针孔仿真。
 
 ```powershell
-python -m handeye.paired_experiment --backend isaac-live --methods crv_board_pose_online_quality_anneal crv_board_pose_anneal --budget 48 --seeds 7
+python -m handeye.paired_experiment --robot-version 696 --backend isaac-live --methods crv_board_pose_online_quality_anneal crv_board_pose_anneal --budget 48 --seeds 7
 ```
 
 ## 在线质量评估怎样影响下一拍
 
 `p` 预测从候选视角拍摄时 PnP 成功求出标定板位姿的概率，`r` 预测 PnP 成功时能检出多少比例的预计可见角点。模型开始预测后，每次拍摄前保存模型预测和本轮此前观测的均值。拍后先比较两种预测的平方误差，再用实测结果更新系数。模型成熟度直接用已选视点的照片评估，无需为其他候选额外采图。
 
-`p` 和 `r` 各自在第 4、8、12……个可评分样本上检查。与用此前均值预测相比，模型的累计平均平方误差降幅须 **大于 0.005**，最近 4 个样本的平均降幅也须为正，且样本要覆盖两档标记投影尺寸。`p` 还需至少有两次 PnP 成功和两次失败，`r` 只在成功且能计算角点比例时记分。哪一项先满足条件，哪一项就从下一拍起修正候选得分。回放已保存的在线实验时，实验台采用图库中记录的规则。[默认门槛](handeye/online_quality_default.json) · [在线模型](experiments/board_factorial/online_quality.py) · [候选评分与退火](experiments/board_factorial/policy.py)
+控制台按机械臂型号读取默认门槛。696 和 809 当前均在 `p`、`r` 各自的第 4、8、12……个可评分样本后检查是否启用。与用此前均值预测相比，累计平均平方误差降幅须 **大于 0.005**，最近 4 个样本的平均降幅也须为正，且样本要覆盖两档标记投影尺寸。`p` 还需至少有两次 PnP 成功和两次失败，`r` 只在成功且能计算角点比例时记分。满足条件的项从下一拍起修正候选得分。回放采用图库中记录的规则。[696 默认门槛](handeye/online_quality_default_696.json) · [809 默认门槛](handeye/online_quality_default.json) · [在线模型](experiments/board_factorial/online_quality.py) · [候选评分与退火](experiments/board_factorial/policy.py)
 
 ## 在线质量评估的开发历史
 
@@ -118,7 +120,7 @@ D:\Isaac\Sim\python.bat -m experiments.board_factorial.run --output results/tian
 
 ```powershell
 python -m handeye.paired_experiment --backend isaac-live --methods cvg25_grid cvg25_nbv dvqf --budget 48
-python -m handeye.paired_experiment --backend replay --methods cvg25_grid cvg25_nbv cvg25_dvqf --budget 48
+python -m handeye.paired_experiment --robot-version 809 --backend replay --methods cvg25_grid cvg25_nbv cvg25_dvqf --budget 48
 ```
 
 ## 历史单板心方法与两条 CVG25 基线的实验结果
@@ -207,10 +209,10 @@ python -m pip install -r requirements.txt
 python -m handeye.gui
 ```
 
-要回放一套已保存的 48 点图库，在实验台选择 **回放已保存图库**。命令行也可以自动选择一套图库。首次在新机器上使用默认图库时，从 v0.1.0 实验数据下载 `benchmarks-01.zip` 和 `benchmarks-02.zip`，解压到仓库根目录。[v0.1.0 实验数据](https://github.com/orz-c3/tianji-handeye-workbench/releases/tag/v0.1.0)
+要回放一套已保存的 48 点图库，在实验台选择 **回放已保存图库**。命令行也可以自动选择一套图库。回放 v0.1.0 发布的图库时，将机械臂型号选为 **809**。首次使用时下载 `benchmarks-01.zip` 和 `benchmarks-02.zip`，解压到仓库根目录。[v0.1.0 实验数据](https://github.com/orz-c3/tianji-handeye-workbench/releases/tag/v0.1.0)
 
 ```powershell
-python -m handeye.paired_experiment --backend replay --methods cvg25_grid cvg25_nbv --budget 48
+python -m handeye.paired_experiment --robot-version 809 --backend replay --methods cvg25_grid cvg25_nbv --budget 48
 ```
 
 要生成新观测，在界面选择 **Isaac 实时采图** 或 **快速针孔仿真**。实时采图使用 Isaac Sim 6.2，Windows 默认位置为 `D:\Isaac\Sim`，可通过 `ISAAC_SIM_PATH` 指定其他安装位置。针孔模式使用本地 Python 生成模拟观测，两种模式都可以直接从源码启动。
@@ -228,15 +230,17 @@ python -m handeye.paired_experiment --backend replay --methods cvg25_grid cvg25_
 - 运行后默认进入 **采图记录与逐步精度**。各方法按采集顺序分别列出成功与失败记录。点任一拍可定位相机图像和该步误差。每栏的 **播放 / 暂停** 单独控制。点 **一起播放** 可按相同拍次比较，点旁边的 **一起暂停** 可将各栏停在各自当前的拍次。播放键右侧的 **切换指标** 可依次查看本栏的平移误差（mm）、旋转误差（°）和留出重投影 RMSE（px）。顶部的 **统一切换指标** 可以同时切换各栏。**精度曲线总览** 显示整次运行的结果图。
 - **打开实验报告** 提供所选一至四种方法的 HTML 报告。每次运行保存在 `results/tianji/paired/` 下独立的时间目录，包含 `实验报告.html`、按预算命名的精度图（如 `12点精度曲线.png`）、运行参数、每种方法的原图及逐拍数据。有相应增益记录时还会生成增益检验结果。
 
-实验台与 Isaac 场景均使用 **DAX 机身 + 天机 M6 V4 双臂**的整机外观。底盘、三组全向轮、腰、躯干和头部包含 88 个来自 DAX 机身的外观部件。双臂的关节原点、转轴、限位、TCP 和固定相机来自实机描述 `Tianji/tianji.urdf`。实验腕相机固定在左侧 `TCP_Link_L`。[整机外观 URDF](Tianji/tianji_full_appearance.urdf)
+实验台与 Isaac 场景均使用 **DAX 机身 + 天机 M6 V4 双臂**的整机外观。底盘、三组全向轮、腰、躯干和头部包含 88 个来自 DAX 机身的外观部件。两种型号沿用同一底盘、双肩安装坐标、夹爪和相机安装位，实验腕相机固定在左侧 `TCP_Link_L`。
 
-13 件原始机械臂 STL 已核实装配兼容性。左右上臂使用 Marvin 网格，将管段各加长 113 mm 以匹配 V4 的 400 mm 关节偏移。右腕外壳按局部 Z 轴旋转 180°，两个 Marvin 夹爪按法兰安装面固定，保留夹爪座和双指。机身按双肩中点对齐并保持水平，两套机身原肩距差 16.86 mm。上述部分为仿真外观适配；夹爪开度、腰、头和轮组在本实验中固定。碰撞和惯性沿用核实网格版本和天机描述，整机动力学与实物装配尺寸尚未验证。[13 件网格的来源和指纹](Tianji/meshes/sources.json)
+**696** 使用天机发布的左右臂原始运动学、限位、惯性、外观和碰撞几何。关节 3 相对上一级沿 Y 轴偏移 287 mm，809 的对应偏移为 400 mm。机身的 88 处外观位姿已与 DAX X7-EDU ROS 2 描述包的零位装配核对。当前肩部对位用于仿真，实物转接件孔位和尺寸尚未验证。[696 整机 URDF](Tianji/tianji_696.urdf) · [官方 M6_CCS 发布包](https://github.com/tianjizn/robot-assets/releases/download/Marvin_Dual-arm_URDF/M6_CCS.tar.gz)
+
+**809** 使用原项目的运动学描述和整机外观，13 件原始机械臂 STL 已核实装配兼容性。左右上臂使用 Marvin 网格，将管段各加长 113 mm 以匹配 V4 的 400 mm 关节偏移。右腕外壳按局部 Z 轴旋转 180°，两个 Marvin 夹爪按法兰安装面固定，保留夹爪座和双指。机身按双肩中点对齐并保持水平，两套机身原肩距差 16.86 mm。上述部分为仿真外观适配；夹爪开度、腰、头和轮组在本实验中固定。碰撞和惯性沿用核实网格版本和天机描述，整机动力学与实物装配尺寸尚未验证。[13 件网格的来源和指纹](Tianji/meshes/sources.json)
 
 ## 看机器人和相机
 
 - 在 **采图记录与逐步精度** 页，每种方法的标定板图像旁都有自己的机器人三维视图。点选记录或播放时，同一栏的图像、机械臂姿态和精度曲线跟随该方法的当前拍次更新。点 **一起播放** 可比较两种方法在同一拍选了什么位置。按住模型用鼠标左键拖动可环绕，滚轮可缩放。
-- 用其他 URDF 查看器打开 `Tianji/tianji_full_appearance.urdf`。单独移动模型时，复制整个 `Tianji` 目录，保留 URDF 和网格的相对位置。`Tianji/tianji_verified_meshes.urdf` 另存了只装已核实部件的版本。
-- 在 Isaac Sim 里打开 `Tianji/HandEye_Lab.usda` 可查看完整标定场景。自由视角为 **Perspective**，按住 **Alt + 鼠标左键** 拖动可环绕，中键拖动可平移，滚轮缩放。选中 Stage 中的机器人再按 **F** 可对焦。选择 **WristCamera** 可查看传感器视线。
+- 用其他 URDF 查看器可打开 [696 整机模型](Tianji/tianji_696.urdf) 或 [809 整机模型](Tianji/tianji_full_appearance.urdf)。单独移动模型时，复制整个 `Tianji` 目录，保留 URDF 和网格的相对位置。`Tianji/tianji_verified_meshes.urdf` 另存了只装已核实部件的版本。
+- 点 **查看 Isaac 场景** 即可打开选中型号的完整标定场景。也可以在 Isaac Sim 里直接打开 [696 场景](Tianji/HandEye_Lab_696.usdc) 或 [809 场景](Tianji/HandEye_Lab.usda)。自由视角为 **Perspective**，按住 **Alt + 鼠标左键** 拖动可环绕，中键拖动可平移，滚轮缩放。选中 Stage 中的机器人再按 **F** 可对焦。选择 **WristCamera** 可查看传感器视线。
 - 标定台采用左腕相机和固定标定板。每次采图由程序把机械臂设置到目标关节角。底座和支架固定，右臂停放，场景中的机器人采用运动学定位。候选点检查关节范围、工作区和标定板可见范围，视点之间直接切换。研究对象是选点和标定精度，路径规划、接触动力学和电机控制需用相应实验另行验证。
 
 </details>
@@ -308,10 +312,10 @@ CVG25 的外参求解沿用上游的眼在手 RGB-D 配准流程。Nelder–Mead
 ```powershell
 python -m handeye.paired_experiment --backend isaac-live
 python -m handeye.paired_experiment --backend isaac-live --methods cvg25_grid cvg25_nbv crv_board_pose --budget 48 --seeds 7 19 42
-python -m handeye.paired_experiment --backend replay
-python -m handeye.paired_experiment --methods cvg25_grid cvg25_nbv --budget 12 --backend replay
+python -m handeye.paired_experiment --robot-version 809 --backend replay
+python -m handeye.paired_experiment --robot-version 809 --methods cvg25_grid cvg25_nbv --budget 12 --backend replay
 python -m handeye.paired_experiment --methods random --budget 8 --backend pinhole
-python -m handeye.experiment --backend replay --method information --budget 12
+python -m handeye.experiment --robot-version 809 --backend replay --method information --budget 12
 D:\Isaac\Sim\python.bat -m handeye.experiment --backend isaac-live --method cvg25_grid --budget 48
 D:\Isaac\Sim\python.bat -m handeye.experiment --backend isaac-live --method cvg25_nbv --budget 48
 ```

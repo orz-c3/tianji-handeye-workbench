@@ -35,12 +35,17 @@ def _validate_rule(rule, *, baseline=False):
         if baseline and gate is None and all(value is None for value in rule.values()):
             clean[name] = None
             continue
-        if not isinstance(gate, dict) or set(gate) != {"min_samples", "margin"}:
+        if not isinstance(gate, dict) or set(gate) - {"check_interval"} != {"min_samples", "margin"}:
             raise ValueError(f"Invalid online gate for {name}")
         n, margin = gate["min_samples"], gate["margin"]
         if type(n) is not int or n < 4 or not np.isfinite(margin) or margin < 0:
             raise ValueError(f"Invalid sample count or advantage threshold for {name}")
         clean[name] = dict(min_samples=n, margin=float(margin))
+        if "check_interval" in gate:
+            interval = gate["check_interval"]
+            if type(interval) is not int or interval < 1:
+                raise ValueError(f"Invalid check interval for {name}")
+            clean[name]["check_interval"] = interval
     return clean
 
 
@@ -52,7 +57,8 @@ def _ready(row, rule):
     if rule is None or row["delta"] is None:
         return False
     offset = row["n_scored"] - rule["min_samples"]
-    return (offset >= 0 and offset % 4 == 0 and row["class_balance_ok"]
+    # Archived rules omitted the interval and checked every fourth scored sample.
+    return (offset >= 0 and offset % rule.get("check_interval", 4) == 0 and row["class_balance_ok"]
             and row["both_size_bins"] and row["mean_delta"] > rule["margin"]
             and row["last4_delta"] > 0.)
 

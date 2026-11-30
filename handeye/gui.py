@@ -13,9 +13,10 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
 from .experiment import DEFAULT_RESULTS, ROOT
-from .kinematics import MODEL_ID, URDF_SHA256
 from .method_labels import CRV_LABELS, HISTORICAL_CENTER_LABELS
+from .orbit import OrbitPanel
 from .playback import PlaybackView
+from .robot_versions import DEFAULT_VERSION, ROBOT_VERSIONS, get_robot_version, version_from_metadata
 
 
 METHODS = {
@@ -64,6 +65,7 @@ class ExperimentWindow:
         self.third = tk.StringVar(value=NO_SECONDARY)
         self.fourth = tk.StringVar(value=NO_SECONDARY)
         self.backend = tk.StringVar(value=BACKENDS["isaac-live"])
+        self.robot_version = tk.StringVar(value=DEFAULT_VERSION)
         self.budget = tk.StringVar(value="48")
         self.quality_alarm = tk.BooleanVar(value=False)
         self.alarm_image = None
@@ -90,6 +92,10 @@ class ExperimentWindow:
         ttk.Label(controls, text="第四方法").grid(row=1, column=2, sticky="w", padx=(0, 8))
         self.fourth_control = ttk.Combobox(controls, textvariable=self.fourth, state="readonly", width=18)
         self.fourth_control.grid(row=1, column=3, sticky="ew", padx=(0, 10))
+        ttk.Label(controls, text="机械臂型号").grid(row=0, column=4, sticky="e", padx=(6, 5))
+        self.robot_control = ttk.Combobox(controls, textvariable=self.robot_version, values=ROBOT_VERSIONS,
+                                          state="readonly", width=6)
+        self.robot_control.grid(row=0, column=5, sticky="ew")
         self.run_button = ttk.Button(controls, text="运行实验", command=self.run)
         self.run_button.grid(row=2, column=5, sticky="e", pady=(7, 0))
 
@@ -107,7 +113,7 @@ class ExperimentWindow:
         self.alarm_control.pack(side="left", padx=(8, 0))
         scene = ROOT / "Open_HandEye_Isaac.cmd"
         if scene.is_file():
-            ttk.Button(controls, text="查看 Isaac 场景", command=lambda: self.open_path(scene)).grid(
+            ttk.Button(controls, text="查看 Isaac 场景", command=lambda: self.open_scene(scene)).grid(
                 row=2, column=4, sticky="e", padx=(14, 0), pady=(7, 0))
 
         self.bank_frame = ttk.Frame(controls)
@@ -134,6 +140,8 @@ class ExperimentWindow:
         self.alarm_open.grid_remove()
         self.tabs = ttk.Notebook(outer)
         self.tabs.grid(row=2, column=0, sticky="nsew")
+        self.preview = OrbitPanel(self.tabs, robot_version=self.robot_version.get())
+        self.tabs.add(self.preview, text="机器人预览")
         self.playback = PlaybackView(self.tabs, method_labels=METHODS)
         self.tabs.add(self.playback, text="采图记录与逐步精度")
         self.overview = ttk.Frame(self.tabs)
@@ -162,6 +170,7 @@ class ExperimentWindow:
         self.third.trace_add("write", self.method_changed)
         self.fourth.trace_add("write", self.settings_changed)
         self.backend.trace_add("write", self.backend_changed)
+        self.robot_version.trace_add("write", self.robot_changed)
         self.budget.trace_add("write", self.settings_changed)
         self.method_changed()
         window.protocol("WM_DELETE_WINDOW", self.close)
@@ -212,6 +221,11 @@ class ExperimentWindow:
             self.bank_frame.grid_remove()
         self.settings_changed()
 
+    def robot_changed(self, *_):
+        self.set_bank(None)
+        self.preview.set_version(self.robot_version.get())
+        self.tabs.select(self.preview)
+
     def set_bank(self, path):
         self.capture_bank = Path(path) if path else None
         self.bank_name.set(str(path) if path else DEFAULT_BANK_LABEL)
@@ -225,10 +239,11 @@ class ExperimentWindow:
 
     def load_latest_matching(self):
         methods, backend, budget = self.parameters()
+        model = get_robot_version(self.robot_version.get())
         for path in sorted((DEFAULT_RESULTS / "paired").glob("*/run_config.json"), reverse=True):
             try:
                 cfg = read_json(path)
-                if (cfg.get("status") == "completed" and cfg.get("methods") == methods and
+                if (cfg.get("status") == "completed" and model.matches(cfg) and cfg.get("methods") == methods and
                         len(cfg.get("seeds", [])) == 1 and cfg.get("budget") == budget and cfg.get("backend") == backend
                         and cfg.get("quality_alarm", False) == self.quality_alarm.get()):
                     self.load_result(path.parent, previous=True)
@@ -268,10 +283,12 @@ class ExperimentWindow:
                 labels[policy] = f"{label} + CVG25（历史混合方法）"
         else:
             raise ValueError("请选择含 comparison.json 或 summary.json 的实验结果目录。")
-        if config.get("model_id", MODEL_ID) != MODEL_ID or config.get("urdf_sha256", URDF_SHA256) != URDF_SHA256:
-            raise ValueError("这次实验使用了另一份机器人模型。")
+        model = (version_from_metadata(config)
+                 if any(key in config for key in ("robot_version", "model_id", "urdf_sha256")) else None)
+        if model and self.robot_version.get() != model.version:
+            self.robot_version.set(model.version)
         self.playback.method_labels = labels
-        self.playback.load(directory, methods)
+        self.playback.load(directory, methods, robot_version=model.version if model else None)
         self.clear_alarm_notice()
         self.tabs.select(self.playback)
         self.result = directory
@@ -283,10 +300,11 @@ class ExperimentWindow:
         self.tabs.tab(self.overview, state="normal" if self.files["curve"].is_file() else "disabled")
         self.chart_image = None
         display = "历史实验" if previous else "本次实验已完成"
+        model_label = f"M6 {model.version}" if model else "历史记录未注明型号"
         method_labels = " / ".join(labels.get(m, m) for m in methods)
         groups = len(self.playback.index)
         budget_label = f"{groups} 组 · 每组每种方法 {budget} 次" if groups > 1 else f"每种方法 {budget} 次"
-        self.status.set(f"{display} · {method_labels} · {budget_label} · {backend}")
+        self.status.set(f"{display} · {model_label} · {method_labels} · {budget_label} · {backend}")
 
     def clear_result(self):
         self.clear_alarm_notice()
@@ -297,7 +315,7 @@ class ExperimentWindow:
         self.open_button.configure(state="disabled")
         for button in self.file_buttons.values():
             button.configure(state="disabled")
-        self.tabs.select(self.playback)
+        self.tabs.select(self.preview)
         self.tabs.tab(self.overview, state="disabled")
 
     def clear_alarm_notice(self):
@@ -323,6 +341,12 @@ class ExperimentWindow:
             except OSError as exc:
                 messagebox.showerror("打开失败", str(exc))
 
+    def open_scene(self, path):
+        try:
+            os.startfile(path, arguments=f"--robot-version {self.robot_version.get()}", cwd=ROOT)
+        except OSError as exc:
+            messagebox.showerror("打开 Isaac 场景失败", str(exc))
+
     def draw_chart(self, event=None):
         self.chart.delete("all")
         chart_path = self.files.get("curve")
@@ -341,7 +365,7 @@ class ExperimentWindow:
         subprocess.Popen(["explorer.exe", f"/select,{ROOT / 'my_policy.py'}"])
 
     def lock_controls(self, running):
-        for widget in (self.method_control, self.secondary_control, self.backend_control):
+        for widget in (self.method_control, self.secondary_control, self.backend_control, self.robot_control):
             widget.configure(state="disabled" if running else "readonly")
         self.third_control.configure(state="disabled" if running or self.secondary.get() == NO_SECONDARY else "readonly")
         self.fourth_control.configure(state="disabled" if running or self.third.get() == NO_SECONDARY else "readonly")
@@ -357,7 +381,8 @@ class ExperimentWindow:
         except ValueError as exc:
             messagebox.showerror("检查实验参数", str(exc))
             return
-        command = [sys.executable, "-m", "handeye.paired_experiment", "--methods", *methods,
+        version = self.robot_version.get()
+        command = [sys.executable, "-m", "handeye.paired_experiment", "--robot-version", version, "--methods", *methods,
                    "--budget", str(budget), "--backend", backend]
         if self.quality_alarm.get():
             command.append("--quality-alarm")
@@ -375,7 +400,7 @@ class ExperimentWindow:
         self.clear_result()
         self.completed = None
         self.output.clear()
-        self.status.set(f"正在准备实验 · 每种方法 {budget} 次 · {self.backend.get()}")
+        self.status.set(f"正在准备实验 · M6 {version} · 每种方法 {budget} 次 · {self.backend.get()}")
         threading.Thread(target=self.read_output, args=(self.process,), daemon=True).start()
         self.window.after(100, self.poll)
 

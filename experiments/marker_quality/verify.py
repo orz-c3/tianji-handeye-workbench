@@ -16,6 +16,7 @@ from experiments.board_factorial.pool import build_pool
 from experiments.board_factorial.quality import MODEL as FRAME_MODEL
 from experiments.board_factorial.verify import METRICS, ROOT, TOLERANCE, read
 from handeye.kinematics import RobotModel
+from experiments.robot_809 import ROBOT_809
 from handeye.vision import K, _board, cv2
 from .model import MODEL as MARKER_MODEL, _features, geometry
 
@@ -96,7 +97,7 @@ def verify(trial):
         raise ValueError("Invalid paired marker-quality experiment protocol")
     historical = historical_digests(protocol)
     held_by_seed, held_digests, training_digests = {}, set(), set()
-    robot = RobotModel()
+    robot = RobotModel(robot_version=ROBOT_809)
     detector = cv2.aruco.CharucoDetector(_board())
     cells, totals = [], {arm: Counter() for arm in arms}
     shared_commands, training_images, held_images, valid_holdouts = 0, 0, 0, 0

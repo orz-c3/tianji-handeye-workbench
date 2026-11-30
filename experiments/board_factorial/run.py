@@ -9,9 +9,9 @@ from pathlib import Path
 import numpy as np
 
 from handeye.experiment import Episode, measure, reprojection_rmse, save_image
-from handeye.isaac_scene import IsaacCamera, SCENE
-from handeye.kinematics import RobotModel, URDF_SHA256
-from handeye.model_geometry import APPEARANCE_PATH
+from handeye.isaac_scene import IsaacCamera
+from handeye.kinematics import RobotModel
+from experiments.robot_809 import ROBOT_809
 from handeye.policies import Candidate
 from handeye.vision import BOARD_SIZE_M, IMAGE_SIZE, K, cv2, detect_corners, pose_error
 from .policy import METHODS, choose_variant
@@ -151,7 +151,7 @@ def main():
     references = [ROOT / name for name in center["trials"]]
     configs = [read(f / "run_config.json") for f in references]
     metadata = dict(budget=budget, methods=METHODS, reference_trials=center["trials"], center_sha256=fingerprint(CENTER),
-                    scene_sha256=fingerprint(SCENE), urdf=URDF_SHA256, appearance=fingerprint(APPEARANCE_PATH),
+                    scene_sha256=fingerprint(ROBOT_809.scene_path), urdf=ROBOT_809.urdf_sha256, appearance=ROBOT_809.appearance_sha256,
                     code={p.name:fingerprint(p) for p in [HERE/"policy.py", HERE/"pool.py", HERE/"quality.py",
                           HERE/"quality_model.json", HERE/"run.py", ROOT/"handeye/experiment.py",
                           ROOT/"handeye/crv_board_pose.py", ROOT/"handeye/vision.py"]})
@@ -164,14 +164,14 @@ def main():
     else:
         write(config_path, metadata)
 
-    robot = RobotModel()
-    with (nullcontext(None) if args.replay else IsaacCamera(headless=True, depth=False)) as sensor:
+    robot = RobotModel(robot_version=ROBOT_809)
+    with (nullcontext(None) if args.replay else IsaacCamera(headless=True, depth=False, robot_version=ROBOT_809)) as sensor:
         for seed_index, seed in enumerate(seeds):
             banks = [f / "captures" / f"seed_{seed}" for f in references]
             manifests = [read(b / "manifest.json") for b in banks]
             for cfg, b, m in zip(configs, banks, manifests, strict=True):
                 if (cfg["manifests_sha256"][str(seed)] != fingerprint(b / "manifest.json")
-                        or m["urdf_sha256"] != URDF_SHA256 or m["appearance_urdf_sha256"] != metadata["appearance"]):
+                        or m["urdf_sha256"] != ROBOT_809.urdf_sha256 or m["appearance_urdf_sha256"] != metadata["appearance"]):
                     raise ValueError(f"Incompatible reference manifest for {seed}")
             held, hold_hash = holdout(banks[0], manifests[0])
             if hold_hash != holdout(banks[1], manifests[1])[1]:

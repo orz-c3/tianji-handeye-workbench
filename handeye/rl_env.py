@@ -45,16 +45,17 @@ class HandEyeEnv:
     estimates[0:2] are the current gripper-from-camera and base-from-board
     transforms (3×4), with zeros until an estimate exists.
     """
-    def __init__(self, budget=12, scene_seed=None):
+    def __init__(self, budget=12, scene_seed=None, *, robot_version=None):
         self.budget = budget
         self.scene_seed = scene_seed
+        self.robot_version = robot_version
         self._episode = None
 
     def reset(self, *, seed=None):
         generator = np.random.default_rng(seed)
         scene_seed = self.scene_seed if self.scene_seed is not None else int(generator.integers(2**31))
         split_seed = int(generator.integers(2**31))
-        source = CameraSource("pinhole", DEFAULT_DATA, scene_seed)
+        source = CameraSource("pinhole", DEFAULT_DATA, scene_seed, robot_version=self.robot_version)
         episode = Episode(source, self.budget, split_seed)
         self._episode = episode
         self._features = np.zeros((len(source.views), 19), np.float32)

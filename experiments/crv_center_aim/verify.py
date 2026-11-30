@@ -11,6 +11,7 @@ from experiments.board_factorial.verify import METRICS, TOLERANCE, detect, read
 from handeye.crv_board_pose import choose, refine
 from handeye.experiment import fit, reprojection_rmse
 from handeye.kinematics import RobotModel
+from experiments.robot_809 import ROBOT_809
 from handeye.policies import Candidate, project
 from handeye.vision import BOARD_SIZE_M, IMAGE_SIZE, K, cv2, pose_error
 
@@ -203,7 +204,7 @@ def verify(trial):
             protocol["candidates"] == 48 and protocol["heldout_per_seed"] == 6 and
             protocol["budget"] == 24 and tuple(protocol["checkpoints"]) == CHECKPOINTS and
             not any(protocol[k] for k in ("quality", "annealing", "full_board_constraint")), "Pilot protocol mismatch")
-    robot = RobotModel()
+    robot = RobotModel(robot_version=ROBOT_809)
     details, geometry = [], {}
     for seed in SEEDS:
         directory = trial / f"seed_{seed}"

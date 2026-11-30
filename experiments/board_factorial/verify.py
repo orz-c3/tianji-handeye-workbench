@@ -9,6 +9,7 @@ import numpy as np
 from handeye.crv_board_pose import refine
 from handeye.experiment import fit, reprojection_rmse
 from handeye.kinematics import RobotModel
+from experiments.robot_809 import ROBOT_809
 from handeye.policies import Candidate, Observation
 from handeye.vision import K, board_from_corners, cv2, detect_corners, pose_error
 
@@ -75,7 +76,7 @@ def load_frame(directory, key, robot, heldout_commands):
 def verify(trial):
     config = read(trial / "protocol.json")
     reference = read(ROOT / config["reference_trials"][0] / "run_config.json")
-    robot = RobotModel()
+    robot = RobotModel(robot_version=ROBOT_809)
     details, training_images, attempts, fk_max = [], 0, 0, 0.
     maximum = np.zeros(len(METRICS))
     for seed in reference["seeds"]:

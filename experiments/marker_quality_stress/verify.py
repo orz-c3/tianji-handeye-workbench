@@ -19,6 +19,7 @@ from experiments.marker_image_quality.verify import historical_images, weight_di
 from handeye.crv_board_pose import refine
 from handeye.experiment import fit, reprojection_rmse
 from handeye.kinematics import RobotModel
+from experiments.robot_809 import ROBOT_809
 from handeye.policies import project
 from handeye.vision import K, pose_error
 from .conditions import CONDITIONS, degrade
@@ -123,7 +124,7 @@ def verify(trial, wait_seconds=0):
     seeds = protocol["seeds"]
     require(tuple(protocol["conditions"]) == CONDITIONS, "Missing condition")
     history = historical_images(protocol)
-    robot = RobotModel()
+    robot = RobotModel(robot_version=ROBOT_809)
     raw_train, raw_test, processed_train, processed_test = set(), set(), set(), set()
     tallies = {c: (Counter(), defaultdict(Counter), [], []) for c in CONDITIONS}
     summary, paired_cells = {}, []

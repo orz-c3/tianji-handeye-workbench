@@ -5,7 +5,6 @@ Transforms use column vectors, metres and optical camera coordinates.
 """
 
 import argparse
-from hashlib import sha256
 import json
 from pathlib import Path
 import time
@@ -14,10 +13,10 @@ from xml.etree import ElementTree as ET
 
 import numpy as np
 
-from .model_geometry import APPEARANCE_PATH
+from .robot_versions import add_robot_argument, get_robot_version
 
 ROOT = Path(__file__).resolve().parents[1]
-SCENE = ROOT / "Tianji" / "HandEye_Lab.usda"
+SCENE = get_robot_version().scene_path
 ROBOT = "/World/Tianji"
 BOARD = "/World/Board"
 OPTICAL_TO_USD = np.diag([1., -1., -1., 1.])
@@ -50,14 +49,14 @@ def apply_pose(stage, links, robot, q):
         op.Set(gf_matrix(local))
 
 
-def define_robot(stage):
+def define_robot(stage, model):
     from pxr import UsdGeom, Vt
-    from .kinematics import BASE_LINK, URDF_PATH
+    from .kinematics import BASE_LINK
     from .model_geometry import visual_parts
 
     root = UsdGeom.Xform.Define(stage, ROBOT)
     parents = {}
-    for joint in ET.parse(URDF_PATH).getroot().findall("joint"):
+    for joint in ET.parse(model.urdf_path).getroot().findall("joint"):
         child = joint.find("child").get("link")
         parents[child] = joint.find("parent").get("link")
     def link_path(link):
@@ -70,9 +69,10 @@ def define_robot(stage):
         xform = UsdGeom.Xform.Define(stage, link_path(link))
         xform.AddTransformOp()
         links[link] = xform.GetPrim()
-    visuals = [(node.get("name"), visual) for node in ET.parse(APPEARANCE_PATH).findall("link")
+    visuals = [(node.get("name"), visual) for node in ET.parse(model.appearance_path).findall("link")
                for visual in node.findall("visual")]
-    for index, ((link, triangles, rgb), (owner, visual)) in enumerate(zip(visual_parts(), visuals, strict=True)):
+    parts = visual_parts(model.version)
+    for index, ((link, triangles, rgb), (owner, visual)) in enumerate(zip(parts, visuals, strict=True)):
         if owner != link:
             raise ValueError(f"Appearance mesh {index} belongs to {owner}, received {link}")
         mesh = UsdGeom.Mesh.Define(stage, links[link].GetPath().AppendChild(f"Visual_{index}"))
@@ -128,17 +128,18 @@ def board_mesh(stage, texture, width, height):
         mesh.CreateDisplayColorAttr([(0.85, 0.85, 0.85) if white else (.008, .008, .008)])
 
 
-def build_scene(q):
+def build_scene(q, robot_version=None):
     from pxr import Usd, UsdGeom, UsdLux, Gf
-    from .kinematics import MODEL_ID, URDF_SHA256, TCP_LINK, RobotModel, T_BASE_BOARD, T_FLANGE_CAMERA
+    from .kinematics import TCP_LINK, RobotModel, T_BASE_BOARD, T_FLANGE_CAMERA
     from .vision import board_texture
 
+    model = get_robot_version(robot_version)
     stage = Usd.Stage.CreateInMemory()
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(stage, 1.)
     stage.SetDefaultPrim(UsdGeom.Xform.Define(stage, "/World").GetPrim())
-    links = define_robot(stage)
-    apply_pose(stage, links, RobotModel(), q)
+    links = define_robot(stage, model)
+    apply_pose(stage, links, RobotModel(robot_version=model), q)
     camera = UsdGeom.Camera.Define(stage, links[TCP_LINK].GetPath().AppendChild("WristCamera"))
     camera.AddTransformOp().Set(gf_matrix(T_FLANGE_CAMERA @ OPTICAL_TO_USD))
     camera.CreateFocalLengthAttr(5.75)
@@ -150,18 +151,20 @@ def build_scene(q):
     board_mesh(stage, board_texture(), .20, .15)
     sky = UsdLux.DomeLight.Define(stage, "/World/Sky")
     sky.CreateIntensityAttr(900.)
-    stage.GetRootLayer().customLayerData = {"model_id": MODEL_ID, "urdf_sha256": URDF_SHA256,
-        "appearance": APPEARANCE_PATH.name, "appearance_urdf_sha256": sha256(APPEARANCE_PATH.read_bytes()).hexdigest(),
+    stage.GetRootLayer().customLayerData = {**model.metadata(),
+        "appearance": model.appearance_path.name, "appearance_urdf_sha256": model.appearance_sha256,
         "cameraSettings": {
         "Perspective": {"position": Gf.Vec3d(*INSPECTION_EYE), "target": Gf.Vec3d(*INSPECTION_TARGET)},
         "boundCamera": "/OmniverseKit_Persp"}}
-    stage.GetRootLayer().Export(str(SCENE))
+    if not stage.GetRootLayer().Export(str(model.scene_path)):
+        raise OSError(f"Failed to export {model.scene_path}")
 
 
 class IsaacCamera:
     """Place the left arm at a commanded pose and return a fresh RTX RGB observation."""
 
-    def __init__(self, headless=True, depth=False):
+    def __init__(self, headless=True, depth=False, *, robot_version=None):
+        self.model = get_robot_version(robot_version)
         self.headless = headless
         self.depth_enabled = depth
         self.last_depth = None
@@ -184,24 +187,24 @@ class IsaacCamera:
 
     def _open(self):
         import omni.usd
-        from .kinematics import MODEL_ID, URDF_SHA256, TCP_LINK, RobotModel
+        from .kinematics import TCP_LINK, RobotModel
         import omni.replicator.core as rep
         from pxr import UsdGeom
 
         ctx = omni.usd.get_context()
-        ctx.open_stage(SCENE.as_posix())
+        ctx.open_stage(self.model.scene_path.as_posix())
         self.stage = ctx.get_stage()
         metadata = self.stage.GetRootLayer().customLayerData
-        if metadata.get("model_id") != MODEL_ID or metadata.get("urdf_sha256") != URDF_SHA256:
+        if not self.model.matches(metadata):
             raise ValueError("Rebuild the Isaac scene for the current Tianji URDF")
-        if metadata.get("appearance_urdf_sha256") != sha256(APPEARANCE_PATH.read_bytes()).hexdigest():
+        if metadata.get("appearance_urdf_sha256") != self.model.appearance_sha256:
             raise ValueError("Rebuild the Isaac scene for the current full-body appearance")
         self.links = link_prims(self.stage)
-        self.robot = RobotModel()
+        self.robot = RobotModel(robot_version=self.model)
         self.flange = self.links[TCP_LINK]
         self.camera = self.flange.GetChild("WristCamera")
         if not self.camera:
-            raise ValueError("WristCamera is missing from HandEye_Lab.usda")
+            raise ValueError(f"WristCamera is missing from {self.model.scene_path.name}")
         self.stage.SetEditTarget(self.stage.GetSessionLayer())
         self.rep = rep
         self.product = rep.create.render_product(str(self.camera.GetPath()), (640, 480))
@@ -256,9 +259,9 @@ class IsaacCamera:
         self.app.close(exit_code=int(exc[0] is not None))
 
 
-def capture_views(output, poses, headless, *, view_ids=None, layout="candidates"):
+def capture_views(output, poses, headless, *, view_ids=None, layout="candidates", robot_version=None):
     from PIL import Image
-    from .kinematics import BASE_LINK, MODEL_ID, TCP_LINK, URDF_SHA256, T_BASE_BOARD
+    from .kinematics import BASE_LINK, TCP_LINK, T_BASE_BOARD
     from .vision import BOARD_SIZE_M
 
     view_ids = range(len(poses)) if view_ids is None else view_ids
@@ -268,7 +271,8 @@ def capture_views(output, poses, headless, *, view_ids=None, layout="candidates"
     output.mkdir(parents=True, exist_ok=True)
     if (output/"manifest.json").exists():
         raise FileExistsError(f"Dataset already exists in {output}")
-    with IsaacCamera(headless=headless, depth=True) as sensor:
+    model = get_robot_version(robot_version)
+    with IsaacCamera(headless=headless, depth=True, robot_version=model) as sensor:
         views = []
         for index, (view_id, q) in enumerate(zip(view_ids, poses), start=1):
             rgb, g = sensor.acquire(q)
@@ -282,16 +286,16 @@ def capture_views(output, poses, headless, *, view_ids=None, layout="candidates"
         x, b = sensor.truth()
         (output/"truth.json").write_text(json.dumps({"T_gripper_camera": x.tolist(),
                                                    "T_base_board": b.tolist()}, indent=2))
-        (output/"manifest.json").write_text(json.dumps({"source": "isaac-rtx", "model_id": MODEL_ID,
+        (output/"manifest.json").write_text(json.dumps({"source": "isaac-rtx", **model.metadata(),
             "acquisition": layout,
-            "urdf_sha256": URDF_SHA256, "base_frame": BASE_LINK, "gripper_frame": TCP_LINK,
-            "appearance": APPEARANCE_PATH.name, "appearance_urdf_sha256": sha256(APPEARANCE_PATH.read_bytes()).hexdigest(),
+            "base_frame": BASE_LINK, "gripper_frame": TCP_LINK,
+            "appearance": model.appearance_path.name, "appearance_urdf_sha256": model.appearance_sha256,
             "depth_type": "distance_to_image_plane", "depth_unit": "m",
             "reference_point_base": (T_BASE_BOARD @ [BOARD_SIZE_M[0]/2, BOARD_SIZE_M[1]/2, 0, 1])[:3].tolist(),
             "camera": str(sensor.camera.GetPath()), "views": views}, indent=2))
 
 
-def view_scene(snapshot=None):
+def view_scene(snapshot=None, robot_version=None):
     """Start an inspection-only viewport. Gesture overrides live in this Kit process."""
     from isaacsim import SimulationApp
 
@@ -305,7 +309,7 @@ def view_scene(snapshot=None):
     from isaacsim.core.utils.viewports import set_camera_view
 
     ctx = omni.usd.get_context()
-    ctx.open_stage(SCENE.as_posix())
+    ctx.open_stage(get_robot_version(robot_version).scene_path.as_posix())
     for _ in range(5):
         app.update()
     get_active_viewport().camera_path = "/OmniverseKit_Persp"
@@ -346,6 +350,7 @@ def view_scene(snapshot=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    add_robot_argument(parser)
     parser.add_argument("action", choices=("build", "capture", "view"))
     parser.add_argument("--output", type=Path)
     parser.add_argument("--layout", choices=("candidates", "cvg25_grid"), default="candidates",
@@ -357,14 +362,15 @@ def main():
     if args.layout == "cvg25_grid" and args.action != "capture":
         parser.error("--layout cvg25_grid applies to capture")
     if args.action == "view":
-        view_scene(args.snapshot)
+        view_scene(args.snapshot, args.robot_version)
         return
     from .kinematics import RobotModel
 
-    robot = RobotModel()
+    model = get_robot_version(args.robot_version)
+    robot = RobotModel(robot_version=model)
     poses = robot.candidates(args.count, args.seed)
     if args.action == "build":
-        build_scene(poses[0])
+        build_scene(poses[0], model)
     else:
         view_ids = list(range(len(poses)))
         dataset_name = "tianji_full_body_rgbd"
@@ -374,8 +380,8 @@ def main():
             view_ids.extend(view.id for view in grid)
             poses = np.concatenate((poses, [view.q for view in grid]))
             dataset_name = "tianji_cvg25_grid_rgbd"
-        output = args.output or ROOT / "datasets" / dataset_name
-        capture_views(output, poses, headless=True, view_ids=view_ids, layout=args.layout)
+        output = args.output or model.dataset_path(ROOT / "datasets" / dataset_name)
+        capture_views(output, poses, headless=True, view_ids=view_ids, layout=args.layout, robot_version=model)
 
 
 if __name__ == "__main__":

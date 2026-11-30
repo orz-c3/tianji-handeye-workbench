@@ -171,7 +171,7 @@ class _RunPanel(ttk.Frame):
         self.camera = tk.Canvas(self, width=130, height=85, bg="#19242d", highlightthickness=0)
         self.camera.grid(row=2, column=1, sticky="nsew", padx=(5, 0))
         self.camera.bind("<Configure>", self.draw_image)
-        self.orbit = OrbitPanel(self, compact=True)
+        self.orbit = OrbitPanel(self, compact=True, robot_version=owner.robot_version)
         self.orbit.grid(row=2, column=2, sticky="nsew", padx=5)
         self.chart = tk.Canvas(self, width=200, height=56 if compact else 85, bg="#ffffff", highlightthickness=0)
         if compact:
@@ -259,7 +259,7 @@ class _RunPanel(ttk.Frame):
             self.source_image = None
         self.draw_image()
         self.draw_curve()
-        self.orbit.set_q(self.poses.get(view_id))
+        self.orbit.set_q(self.poses.get(view_id) if self.owner.robot_version else None)
 
     def draw_image(self, _event=None):
         canvas = self.camera
@@ -341,6 +341,7 @@ class PlaybackView(ttk.Frame):
     def __init__(self, parent, method_labels=None):
         super().__init__(parent)
         self.method_labels = method_labels or METHOD_NAMES
+        self.robot_version = None
         self.index = {}
         self.methods = []
         self.panels = []
@@ -400,7 +401,7 @@ class PlaybackView(ttk.Frame):
         else:
             self.scroll.grid_remove()
 
-    def load(self, trial, methods=None):
+    def load(self, trial, methods=None, *, robot_version=None):
         index = _run_index(Path(trial))
         if not index:
             raise ValueError(f"没有已完成的采图记录：{trial}")
@@ -409,6 +410,7 @@ class PlaybackView(ttk.Frame):
             raise ValueError("所选方法的采图记录不完整。")
         self.clear()
         self.index, self.methods = index, methods
+        self.robot_version = robot_version
         self.round_box.configure(values=[f"第 {i} 组" for i in range(1, len(index) + 1)])
         self.round_box.current(0)
         if len(index) > 1:

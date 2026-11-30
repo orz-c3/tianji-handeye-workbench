@@ -11,9 +11,9 @@ from experiments.board_factorial.policy import ANNEAL_STEPS, COOLING
 from experiments.board_factorial.pool import build_pool
 from experiments.board_factorial.quality import MODEL as QUALITY_MODEL
 from experiments.board_factorial.run import ROOT, SharedCamera, fingerprint, read, run_cell, write
-from handeye.isaac_scene import IsaacCamera, SCENE
-from handeye.kinematics import RobotModel, URDF_SHA256
-from handeye.model_geometry import APPEARANCE_PATH
+from handeye.isaac_scene import IsaacCamera
+from handeye.kinematics import RobotModel
+from experiments.robot_809 import ROBOT_809
 from handeye.vision import cv2
 
 
@@ -46,8 +46,8 @@ def publish_protocol(trial, marker_model):
                   treatment="Redistribute the existing expected visible-corner information weight using "
                             "predicted recognition of each corner's adjacent ArUco markers",
                   run_order="baseline first if (scene index + seed index) is even, otherwise marker first",
-                  opencv=cv2.__version__, numpy=np.__version__, scene_sha256=fingerprint(SCENE),
-                  urdf_sha256=URDF_SHA256, appearance_sha256=fingerprint(APPEARANCE_PATH),
+                  opencv=cv2.__version__, numpy=np.__version__, scene_sha256=fingerprint(ROBOT_809.scene_path),
+                  urdf_sha256=ROBOT_809.urdf_sha256, appearance_sha256=ROBOT_809.appearance_sha256,
                   code={p.relative_to(ROOT).as_posix(): fingerprint(p) for p in sources})
     dest = trial / "protocol.json"
     if dest.is_file():
@@ -89,8 +89,8 @@ def main():
                 raise ValueError(f"Replay input differs from the original for {filename}")
     else:
         publish_protocol(trial, marker_model)
-    robot = RobotModel()
-    with (nullcontext(None) if args.replay else IsaacCamera(headless=True, depth=False)) as camera:
+    robot = RobotModel(robot_version=ROBOT_809)
+    with (nullcontext(None) if args.replay else IsaacCamera(headless=True, depth=False, robot_version=ROBOT_809)) as camera:
         for scene in args.scenes:
             truth, board = scene_geometry(trial, scene, camera)
             for seed in args.seeds:

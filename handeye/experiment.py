@@ -21,8 +21,7 @@ from .vision import (BOARD_CENTER_ID, BOARD_SIZE_M, IMAGE_SIZE, K, cv2, detect_b
                      render_board, render_board_depth)
 from .cvg25 import fit_rgbd
 from .policies import Candidate, Observation, State, diverse_view, information_view, project, random_view
-from .kinematics import MODEL_ID, URDF_SHA256
-from .model_geometry import APPEARANCE_PATH
+from .robot_versions import add_robot_argument, get_robot_version
 from experiments.board_factorial.policy import ONLINE_METHOD
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,7 +81,7 @@ def board_quality_predictor(args, source):
 
 class CameraSource:
     def __init__(self, backend, dataset, scene_seed, camera=None, depth=False, grid=False, comparison=False,
-                 native=False, board_variant=False):
+                 native=False, board_variant=False, robot_version=None):
         from .kinematics import RobotModel, T_FLANGE_CAMERA, T_BASE_BOARD
         self.camera = camera
         self.native = native
@@ -96,7 +95,10 @@ class CameraSource:
         self.appearance = None
         self.appearance_sha256 = None
         self.seed = scene_seed
-        self.robot = RobotModel()
+        self.model = get_robot_version(robot_version)
+        if camera is not None and getattr(camera, "model", self.model) != self.model:
+            raise ValueError(f"实时相机的场景与所选 {self.model.version} 机械臂不匹配。")
+        self.robot = RobotModel(robot_version=self.model)
         self.grid_views = []
         self.annealed_commands = {}
         self.annealed_methods = {}
@@ -104,8 +106,8 @@ class CameraSource:
         self.fixed_test_ids = None
         if backend == "replay":
             data = json.loads(manifest.read_text(encoding="utf-8-sig"))
-            if data.get("model_id") != MODEL_ID or data.get("urdf_sha256") != URDF_SHA256:
-                raise ValueError(f"Replay data in {self.dataset} does not match the active Tianji URDF")
+            if not self.model.matches(data):
+                raise ValueError(f"图库与当前选择的 {self.model.version} 机械臂不匹配：{self.dataset}")
             self.appearance = data.get("appearance")
             self.appearance_sha256 = data.get("appearance_urdf_sha256")
             combined = data.get("acquisition") == "method_comparison"
@@ -186,8 +188,8 @@ class CameraSource:
             self.label = "Isaac RTX replay"
         else:
             if camera is not None:
-                self.appearance = APPEARANCE_PATH.name
-                self.appearance_sha256 = sha256(APPEARANCE_PATH.read_bytes()).hexdigest()
+                self.appearance = self.model.appearance_path.name
+                self.appearance_sha256 = self.model.appearance_sha256
             if depth and not native:
                 # Known fixture centre, supplied to point registration in base coordinates.
                 centre = [BOARD_SIZE_M[0] / 2, BOARD_SIZE_M[1] / 2, 0., 1.]
@@ -473,14 +475,15 @@ def run(args, camera=None):
     pose_method = solver == "board_reprojection"
     budget = args.budget if args.budget is not None else default_budget(method)
     rgbd = solver == "cvg25" or native
-    dataset = args.dataset or (GRID_DATA if grid else DEFAULT_DATA)
+    model = get_robot_version(getattr(args, "robot_version", None))
+    dataset = args.dataset or model.dataset_path(GRID_DATA if grid else DEFAULT_DATA)
     if pose_method and args.dataset is None:
         from .capture_cvg25_pairs import COMPARISON_DESTINATION
-        dataset = COMPARISON_DESTINATION / f"seed_{args.scene_seed}"
+        dataset = model.dataset_path(COMPARISON_DESTINATION) / f"seed_{args.scene_seed}"
     backend = "pinhole" if (native or board_variant) and args.backend == "auto" and not args.dataset else args.backend
     source = CameraSource(backend, dataset, args.scene_seed, camera, depth=rgbd, grid=grid,
                           comparison=getattr(args, "comparison", False) or native or pose_method,
-                          native=native, board_variant=board_variant)
+                          native=native, board_variant=board_variant, robot_version=model)
     episode = Episode(source, budget, args.seed, solver)
     online = None
     if grid:
@@ -496,14 +499,18 @@ def run(args, camera=None):
         quality, model_digest = (board_quality_predictor(args, source)
                                  if method in QUALITY_METHODS else (None, None))
         if method == ONLINE_METHOD:
-            from experiments.board_factorial.online_quality import OnlineQuality
+            from experiments.board_factorial.online_quality import OnlineQuality, load_rule
             rule = getattr(args, "online_quality_rule", None)
             recorded = getattr(source, "recorded_online_rule", None)
             if source.backend == "replay" and recorded is None:
                 raise ValueError("在线质量评估回放需要使用包含本轮启用规则的采图记录。")
             if rule is not None and recorded is not None and rule != recorded:
                 raise ValueError("在线质量评估规则与实时采图时的规则不一致。")
-            online = OnlineQuality(recorded if recorded is not None else rule)
+            if recorded is not None:
+                rule = recorded
+            elif rule is None:
+                rule = load_rule(model.online_quality_rule_path)
+            online = OnlineQuality(rule)
             quality = online.predict
     elif pose_method:
         from .crv_board_pose import choose
@@ -633,7 +640,7 @@ def run(args, camera=None):
         for view in episode.acquired_views
     ])
     last = episode.attempts[-1]
-    summary = dict(model_id=MODEL_ID, urdf_sha256=URDF_SHA256, base_frame="Link_Base",
+    summary = dict(**model.metadata(), base_frame="Link_Base",
                    appearance=source.appearance, appearance_urdf_sha256=source.appearance_sha256,
                    gripper_frame="TCP_Link_L", camera_frame="WristCamera (OpenCV optical)",
                    backend=source.label, method=method, policy=policy_name, solver=solver, budget=budget, seed=args.seed,
@@ -672,6 +679,7 @@ def run(args, camera=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    add_robot_argument(parser)
     parser.add_argument("--method", choices=METHODS, help="Independent acquisition and calibration method")
     parser.add_argument("--policy", choices=NBV_METHODS, help="Legacy view selection option")
     parser.add_argument("--solver", choices=("park", "cvg25"), help="Legacy solver option")
@@ -693,7 +701,7 @@ def main():
         parser.error(str(exc))
     if args.backend == "isaac-live":
         from .isaac_scene import IsaacCamera
-        with IsaacCamera(headless=True, depth=solver in ("cvg25", "dvqf")) as camera:
+        with IsaacCamera(headless=True, depth=solver in ("cvg25", "dvqf"), robot_version=args.robot_version) as camera:
             run(args, camera)
     else:
         run(args)
