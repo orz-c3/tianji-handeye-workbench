@@ -18,7 +18,7 @@ class QualityImportTests(unittest.TestCase):
     def setUp(self):
         self.temporary = TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        root = Path(self.temporary.name)
+        root = Path(self.temporary.name).resolve()
         self.run = root / "legacy_run"
         self.libraries = root / "libraries"
         (self.run / "images").mkdir(parents=True)

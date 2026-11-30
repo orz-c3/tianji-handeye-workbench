@@ -18,8 +18,8 @@ jobs:
       PYTHONUTF8: '1'
       OPENBLAS_NUM_THREADS: '1'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12.10'
           architecture: x64
@@ -36,7 +36,7 @@ jobs:
         run: python tools/build_windows.py
       - name: Extract the ZIP and run a desktop experiment
         run: python tools/smoke_windows.py --archive dist/Tianji-HandEye-Workbench-Windows-x64.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-x64
           path: |
@@ -52,7 +52,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: windows-x64
           path: dist
