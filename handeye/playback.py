@@ -8,16 +8,17 @@ from tkinter import ttk
 
 from PIL import Image, ImageTk
 
-from .method_labels import CRV_LABELS, HISTORICAL_CENTER_LABELS
+from .method_labels import CRV_LABELS, DEPTH_PLANE_LABEL, HISTORICAL_CENTER_LABELS
 from .orbit import OrbitPanel
 
 
 METRICS = {
-    "平移误差 (mm)": "translation_mm",
-    "旋转误差 (°)": "rotation_deg",
     "留出重投影 RMSE (px)": "heldout_rmse_px",
+    "仿真平移误差 (mm)": "translation_mm",
+    "仿真旋转误差 (°)": "rotation_deg",
 }
 METHOD_NAMES = {
+    "depth_plane": DEPTH_PLANE_LABEL,
     "cvg25_grid": "CVG25（固定网格 RGB-D）",
     "cvg25_nbv": "信息增益 NBV + CVG25（RGB-D）",
     "dvqf": "DVQF（板系多朝向）",
@@ -64,10 +65,6 @@ def _number(value):
         return value if math.isfinite(value) else None
     except (TypeError, ValueError):
         return None
-
-
-def _formatted(value):
-    return "—" if value is None else f"{value:.3f}"
 
 
 def _wrap_to_width(event):
@@ -222,35 +219,17 @@ class _RunPanel(ttk.Frame):
         fit = {"True": "已更新标定", "False": "未更新标定"}.get(row.get("fit_updated"), "")
         reason = row.get("reason", "")
         details = [f"视点 {view_id}", status, fit, FAILURE_NAMES.get(reason, reason)]
-        if "online_quality_triggered_at" in self.summary:
-            gates = self.summary["online_quality_triggered_at"]
-            enabled = [name for name, t in gates.items() if t is not None and t < int(attempt)]
-            triggered = [name for name, t in gates.items() if t == int(attempt)]
-            details.append("本拍质量评分 " + ("、".join(enabled) if enabled else "关闭"))
-            if triggered:
-                details.append("本拍达标 " + "、".join(triggered))
-        gain = _number(row.get("predicted_gain"))
-        reduction = _number(row.get("heldout_reduction_px"))
-        if gain is not None:
-            details.append(f"预测增益 {gain:.3g}")
-        planning = _number(row.get("planning_ms"))
-        if planning is not None:
-            details.append(f"选点 {planning:.1f} ms")
-        dvqf_score = _number(row.get("dvqf_score"))
-        if dvqf_score is not None:
-            details.append(f"DVQF 评分 {dvqf_score:.4g}")
-        if reduction is not None:
-            details.append(f"留出 RMSE 降幅 {reduction:+.3f} px")
         self.detail.set("  ·  ".join(filter(None, details)))
-        t, r, h = (_formatted(self.series[k][index]) for k in METRICS.values())
-        values = [f"平移 {t} mm", f"旋转 {r} °", f"留出 RMSE {h} px"]
-        if index == len(self.rows) - 1:
-            scale = _number(self.summary.get("depth_scale"))
-            rmse = _number(self.summary.get("registration_rmse_m"))
-            if scale is not None:
-                values.append(f"深度倍率 {scale:.5f}")
-            if rmse is not None:
-                values.append(f"配准 RMSE {1000 * rmse:.3f} mm")
+        values = []
+        for label in self.available_metrics:
+            key = METRICS[label]
+            magnitude = self.series[key][index]
+            name, unit = label.rsplit(" (", 1)
+            if magnitude is None:
+                values.append(f"{name} —")
+            else:
+                precision = 5 if key == "heldout_rmse_px" else 6
+                values.append(f"{name} {magnitude:.{precision}f} {unit[:-1]}")
         self.values.set("     ".join(values))
         try:
             with Image.open(self.folder / "images" / f"view_{int(view_id):03d}.png") as source:
@@ -278,8 +257,9 @@ class _RunPanel(ttk.Frame):
         canvas.create_image(w / 2, h / 2, image=self.photo)
 
     def cycle_metric(self):
-        labels = tuple(METRICS)
-        next_index = (labels.index(self.metric.get()) + 1) % len(labels)
+        labels = self.available_metrics
+        current = self.metric.get()
+        next_index = (labels.index(current) + 1) % len(labels) if current in labels else 0
         self.metric.set(labels[next_index])
         self.owner.sync_metric_selector()
         self.draw_curve()
@@ -362,7 +342,8 @@ class PlaybackView(ttk.Frame):
         self.panel_metrics = [tk.StringVar(self, value=self.metric.get()) for _ in range(4)]
         self.metric_label = ttk.Label(toolbar, text="统一切换指标")
         self.metric_label.pack(side="left")
-        metric_box = ttk.Combobox(toolbar, state="readonly", textvariable=self.metric, width=19, values=list(METRICS))
+        self.available_metrics = tuple(METRICS)
+        metric_box = self.metric_box = ttk.Combobox(toolbar, state="readonly", textvariable=self.metric, width=19, values=self.available_metrics)
         metric_box.pack(side="left", padx=(4, 12))
         metric_box.bind("<<ComboboxSelected>>", self._set_all_metrics)
         self.group_controls = ttk.Frame(toolbar)
@@ -438,6 +419,13 @@ class PlaybackView(ttk.Frame):
         for key in METRICS.values():
             values = (v for panel in self.panels for v in panel.series[key] if v is not None)
             self.ylims[key] = max(values, default=0) * 1.05 or 1
+        for panel in self.panels:
+            panel.available_metrics = tuple(label for label, key in METRICS.items()
+                                            if key == "heldout_rmse_px" or any(v is not None for v in panel.series[key]))
+        self.available_metrics = tuple(label for label in METRICS if all(label in p.available_metrics for p in self.panels))
+        self.metric_box.configure(values=self.available_metrics)
+        for panel in self.panels:
+            panel.metric.set(panel.available_metrics[0])
         self.sync_metric_selector()
         for panel in self.panels:
             panel.show(len(panel.rows) - 1)

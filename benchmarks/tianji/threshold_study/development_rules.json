@@ -1,1 +1,0 @@
-{"p1_r1": {"p": {"min_samples": 8, "margin": 0.005}, "r": {"min_samples": 8, "margin": 0.003}}, "p1_r2": {"p": {"min_samples": 8, "margin": 0.005}, "r": {"min_samples": 8, "margin": 0.001}}, "p2_r1": {"p": {"min_samples": 8, "margin": 0.0}, "r": {"min_samples": 8, "margin": 0.003}}, "p2_r2": {"p": {"min_samples": 8, "margin": 0.0}, "r": {"min_samples": 8, "margin": 0.001}}}

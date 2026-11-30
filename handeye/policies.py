@@ -30,7 +30,7 @@ class State:
     observations: tuple
     candidates: tuple
     T_gripper_camera: np.ndarray
-    T_base_board: np.ndarray
+    T_base_board: np.ndarray | None
     remaining_budget: int
 
 

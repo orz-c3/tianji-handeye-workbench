@@ -8,6 +8,8 @@ CRV_LABELS = {
     "crv_board_pose_online_quality_anneal": "CRV＋退火＋在线质量评估",
 }
 
+DEPTH_PLANE_LABEL = "固定板平面标定（RGB-D）"
+
 # Recorded identifiers used only when displaying previously saved results.
 HISTORICAL_CENTER_LABELS = {
     "crv2023": "历史板心法",

@@ -1,0 +1,70 @@
+name: Windows portable workbench
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['workbench-*', 'v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: '1'
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+          cache: pip
+          cache-dependency-path: tools/windows-x64.lock
+      - name: Install locked dependencies
+        run: python -m pip install --only-binary=:all: --require-hashes -r tools/windows-x64.lock
+      - name: Test calibration and selection algorithms
+        run: python -m unittest discover -s handeye -t .
+      - name: Test online quality rules
+        run: python -m unittest experiments.board_factorial.test_online_quality
+      - name: Package the offline workbench
+        run: python tools/build_windows.py
+      - name: Extract the ZIP and run a desktop experiment
+        run: python tools/smoke_windows.py --archive dist/Tianji-HandEye-Workbench-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: |
+            dist/Tianji-HandEye-Workbench-Windows-x64.zip
+            dist/SHA256SUMS.txt
+          compression-level: 0
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+          path: dist
+      - name: Publish the verified files to the tagged release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd dist
+          sha256sum --check SHA256SUMS.txt
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" Tianji-HandEye-Workbench-Windows-x64.zip SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" Tianji-HandEye-Workbench-Windows-x64.zip SHA256SUMS.txt --verify-tag --title "$TAG" --generate-notes
+          fi

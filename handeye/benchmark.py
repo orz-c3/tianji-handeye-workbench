@@ -43,7 +43,7 @@ def main():
     fields = ["robot_version", "model_id", "urdf_sha256", "method", "policy", "solver", "seed", "backend", "successes",
               "heldout_successes", *metrics]
     if args.solver == "cvg25" or grid_methods.intersection(selections):
-        fields.extend(["depth_scale", "registration_rmse_m"])
+        fields.append("depth_scale")
     for seed in args.seeds:
         if args.paired_captures:
             args.dataset = args.paired_captures / f"seed_{seed}"

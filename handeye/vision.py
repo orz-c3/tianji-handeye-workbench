@@ -93,11 +93,11 @@ class Detection:
     reprojection_rmse_px: float
 
 
-def detect_corners(image):
+def detect_corners(image, *, image_size=IMAGE_SIZE):
     """Return identified ChArUco object points, subpixel observations and IDs."""
     image = np.asarray(image)
-    if image.dtype != np.uint8 or image.shape[:2] != IMAGE_SIZE[::-1]:
-        raise ValueError("Expected a 640×480 uint8 image matching K")
+    if image.dtype != np.uint8 or image.shape[:2] != tuple(image_size[::-1]):
+        raise ValueError(f"Expected a {image_size[0]}×{image_size[1]} uint8 image matching K")
     if image.ndim == 3:
         image = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
     board = _board()
@@ -112,19 +112,20 @@ def detect_corners(image):
     return obj, uv, ids
 
 
-def board_from_corners(obj, uv, ids):
+def board_from_corners(obj, uv, ids, *, camera_matrix=K, distortion=None):
     if len(ids) < 6 or _board().checkCharucoCornersCollinear(ids):
         raise ValueError("Fewer than six usable ChArUco corners or collinear detections")
-    ok, rvecs, tvecs, _ = cv2.solvePnPGeneric(obj, uv, K, None, flags=cv2.SOLVEPNP_IPPE)
+    distortion = np.asarray(distortion, dtype=float) if distortion is not None and len(distortion) else None
+    ok, rvecs, tvecs, _ = cv2.solvePnPGeneric(obj, uv, camera_matrix, distortion, flags=cv2.SOLVEPNP_IPPE)
     best = None
     if ok:
         for rvec, tvec in zip(rvecs, tvecs):
-            rvec, tvec = cv2.solvePnPRefineLM(obj, uv, K, None, rvec.copy(), tvec.copy())
+            rvec, tvec = cv2.solvePnPRefineLM(obj, uv, camera_matrix, distortion, rvec.copy(), tvec.copy())
             rotation = cv2.Rodrigues(rvec)[0]
             depth = (obj @ rotation.T + tvec.ravel())[:, 2]
             if depth.min() <= 0 or rotation[:, 2] @ tvec.ravel() <= 0:
                 continue
-            projection = cv2.projectPoints(obj, rvec, tvec, K, None)[0].reshape(-1, 2)
+            projection = cv2.projectPoints(obj, rvec, tvec, camera_matrix, distortion)[0].reshape(-1, 2)
             rmse = float(np.sqrt(np.mean(np.sum((uv - projection)**2, axis=1))))
             if best is None or rmse < best.reprojection_rmse_px:
                 pose = np.eye(4)

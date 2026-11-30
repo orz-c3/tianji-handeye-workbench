@@ -1,4 +1,4 @@
-"""Cold-start PnP success and corner-retention models for one calibration episode.
+"""Online PnP success and corner-retention models with optional capture history.
 
 Only call before() for the command selected for acquisition. Candidate scoring is
 read-only. after() scores the pre-capture predictions, tests the two gates, then
@@ -53,12 +53,16 @@ def load_rule(path):
     return _validate_rule(json.loads(Path(path).read_text(encoding="utf-8-sig")))
 
 
-def _ready(row, rule):
+def _checkpoint(row, rule):
     if rule is None or row["delta"] is None:
         return False
     offset = row["n_scored"] - rule["min_samples"]
     # Archived rules omitted the interval and checked every fourth scored sample.
-    return (offset >= 0 and offset % rule.get("check_interval", 4) == 0 and row["class_balance_ok"]
+    return offset >= 0 and offset % rule.get("check_interval", 4) == 0
+
+
+def _ready(row, rule):
+    return (_checkpoint(row, rule) and row["class_balance_ok"]
             and row["both_size_bins"] and row["mean_delta"] > rule["margin"]
             and row["last4_delta"] > 0.)
 
@@ -73,6 +77,7 @@ class _Head:
         self.features = []
         self.targets = []
         self.deltas = []
+        self.delta_sum = 0.
         self.size_bins = set()
         self.scored_ones = 0
         self.mean = np.zeros(len(FEATURES))
@@ -90,6 +95,9 @@ class _Head:
     def train(self, features, target):
         self.features.append(features)
         self.targets.append(target)
+        self.fit()
+
+    def fit(self):
         x, y = np.array(self.features), np.array(self.targets)
         self.reference = float(y.mean())
         self.mean = x.mean(axis=0)
@@ -121,26 +129,62 @@ class _Head:
         if target is not None and prediction is not None and reference is not None:
             delta = (target - reference) ** 2 - (target - prediction) ** 2
             self.deltas.append(delta)
+            self.delta_sum += delta
             self.size_bins.add(size_bin)
             self.scored_ones += int(target == 1)
         n = len(self.deltas)
         return dict(**before, target=target, delta=delta, n_scored=n,
-                    mean_delta=float(np.mean(self.deltas)) if n else None,
+                    mean_delta=self.delta_sum / n if n else None,
                     last4_delta=float(np.mean(self.deltas[-4:])) if n >= 4 else None,
                     both_size_bins=len(self.size_bins) == 2,
                     class_balance_ok=name == "r" or 2 <= self.scored_ones <= n - 2)
 
 
 class OnlineQuality:
-    """Independent state per episode and per method. Predictor is pure."""
+    """Each episode starts with a private model fitted to its history snapshot."""
 
-    def __init__(self, rule, *, baseline=False):
+    def __init__(self, rule, *, baseline=False, history=()):
         self.rule = _validate_rule(rule, baseline=baseline)
         self.triggered_at = dict.fromkeys(HEADS)
         self._heads = {name: _Head() for name in HEADS}
         self._bootstrap = []
         self._attempt = 0
         self._pending = None
+        self.training_samples = []
+        self._load_history(history)
+
+    def _load_history(self, history):
+        # Consume the recorded predictions in acquisition order. Fitting on all
+        # the historical labels and re-scoring that fit would leak each outcome.
+        for sample in history:
+            if sample["features"] is None:
+                continue
+            features = np.asarray(sample["features"], dtype=float)
+            if features.shape != (len(FEATURES),) or not np.isfinite(features).all():
+                raise ValueError("Invalid historical quality features")
+            success, corners, visible = sample["success"], sample["corners"], sample["visible_corners"]
+            if type(success) is not bool or type(corners) is not int or corners < 0:
+                raise ValueError("Invalid historical quality labels")
+            if type(visible) is not int or visible < 0:
+                raise ValueError("Invalid historical visible corner count")
+            targets = dict(p=float(success), r=self._fraction(success, corners, visible))
+            size_bin = int(features[1] >= np.log(SHORT_AXIS_SPLIT_PX))
+            for name, head in self._heads.items():
+                target = targets[name]
+                if target is None:
+                    continue
+                head.features.append(features)
+                head.targets.append(target)
+                prior = sample.get("before", {}).get(name)
+                if prior is not None and sample["geometry_source"] == "before":
+                    score = head.score(name, prior, target, size_bin)
+                    if _checkpoint(score, self.rule[name]):
+                        # At a new session boundary use the most recent scheduled
+                        # check. An early success can be stale after later batches.
+                        self.triggered_at[name] = 0 if _ready(score, self.rule[name]) else None
+        for head in self._heads.values():
+            if head.targets:
+                head.fit()
 
     @property
     def active(self):
@@ -166,20 +210,27 @@ class OnlineQuality:
             return min(1., corners / visible)
         return None
 
+    def finish(self, X, Y, K):
+        """Resolve early shots when geometry first exists, including after the final shot."""
+        if X is None or Y is None:
+            return
+        # These features are retrospective. They can train the two heads, but
+        # no prediction existed when these photos were acquired.
+        for tcp, sample in self._bootstrap:
+            features, visible = _features(np.linalg.solve(tcp @ X, Y), K)
+            count = int(visible[0])
+            sample.update(features=features[0].tolist(), visible_corners=count, geometry_source="bootstrap")
+            fraction = self._fraction(sample["success"], sample["corners"], count)
+            self._train(features[0], sample["success"], fraction)
+        self._bootstrap.clear()
+
     def before(self, view, X, Y, K):
         if self._pending is not None:
             raise RuntimeError("Previous online prediction has no observed outcome")
         features, visible, size_bin = None, None, None
         tcp = np.asarray(view.T_base_gripper, dtype=float)
         if X is not None and Y is not None:
-            # The first available hand-eye estimate supplies approximate geometry
-            # for older frames, including failures. They train but cannot be scored
-            # retroactively, since no prediction existed when they were taken.
-            for old_tcp, success, corners in self._bootstrap:
-                pose = np.linalg.solve(old_tcp @ X, Y)
-                geom, count = _features(pose, K)
-                self._train(geom[0], success, self._fraction(success, corners, int(count[0])))
-            self._bootstrap.clear()
+            self.finish(X, Y, K)
             pose = np.linalg.solve(tcp @ X, Y)
             geom, count = _features(pose, K)
             features = geom[0]
@@ -204,13 +255,18 @@ class OnlineQuality:
         self._attempt += 1
         targets = dict(p=float(success), r=self._fraction(success, corners, before["visible_corners"]))
         row = dict(before, success=success, corners=corners)
+        sample = dict(attempt=self._attempt, view_id=before["view_id"], success=success, corners=corners,
+                      features=before["features"], visible_corners=before["visible_corners"],
+                      geometry_source="before" if before["features"] is not None else None,
+                      before={name: {k: before[name][k] for k in ("prediction", "reference")} for name in HEADS})
+        self.training_samples.append(sample)
         for name, head in self._heads.items():
             row[name] = head.score(name, before[name], targets[name], before["size_bin"])
             if self.triggered_at[name] is None and _ready(row[name], self.rule[name]):
                 self.triggered_at[name] = self._attempt
         if before["features"] is None:
             tcp = self._pending[1] if measured_tcp is None else np.asarray(measured_tcp, dtype=float)
-            self._bootstrap.append((tcp.copy(), success, corners))
+            self._bootstrap.append((tcp.copy(), sample))
         else:
             self._train(np.asarray(before["features"]), success, targets["r"])
         self._pending = None

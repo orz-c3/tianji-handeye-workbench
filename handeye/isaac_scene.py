@@ -24,6 +24,19 @@ INSPECTION_EYE = (2.5, 2.0, 1.28)
 INSPECTION_TARGET = (.24, 0., .0)
 
 
+def save_validation_depths(directory, depth_name, sensor, count):
+    """Persist raw ordered frames; the first file is also the legacy depth field."""
+    frames = sensor.last_validation_depths
+    metadata = sensor.last_validation_depth_metadata
+    if len(frames) != count or len(metadata) != count or count < 1:
+        raise ValueError("Incomplete validation depth burst")
+    first = Path(depth_name)
+    names = [first.name] + [f"{first.stem}_{i:03d}{first.suffix}" for i in range(2, count + 1)]
+    for name, frame in zip(names, frames, strict=True):
+        np.save(directory / name, frame, allow_pickle=False)
+    return dict(depth_frames=names, depth_frame_metadata=list(metadata))
+
+
 def gf_matrix(transform):
     from pxr import Gf
 
@@ -163,11 +176,20 @@ def build_scene(q, robot_version=None):
 class IsaacCamera:
     """Place the left arm at a commanded pose and return a fresh RTX RGB observation."""
 
+    capture_backend = "isaac-live"
+    depth_type = "distance_to_image_plane"
+    depth_unit = "m"
+    rgb_depth_registered = True
+    depth_synchronized = True
+
     def __init__(self, headless=True, depth=False, *, robot_version=None):
         self.model = get_robot_version(robot_version)
         self.headless = headless
         self.depth_enabled = depth
         self.last_depth = None
+        self.last_validation_depths = ()
+        self.last_validation_depth_metadata = ()
+        self._render_sequence = 0
         self.depth_annotator = None
         self.app = None
 
@@ -216,31 +238,60 @@ class IsaacCamera:
         rep.orchestrator.set_capture_on_play(False)
         self._usd_geom = UsdGeom
 
-    def acquire(self, q):
+    def acquire(self, q, *, with_depth=None):
         self.last_depth = None
+        self.last_validation_depths = ()
+        self.last_validation_depth_metadata = ()
         apply_pose(self.stage, self.links, self.robot, q)
         self.app.update()
+        return self._render_at_pose(q, with_depth=with_depth)
+
+    def _render_at_pose(self, q, *, with_depth=None):
+        with_depth = self.depth_enabled if with_depth is None else with_depth
+        if with_depth and not self.depth_enabled:
+            raise ValueError("Camera depth acquisition is disabled")
         deadline = time.monotonic() + 190
         while True:
             self.app.update()
             self.rep.orchestrator.step(rt_subframes=6, delta_time=0.0)
             frame = self.annotator.get_data()
             data = np.asarray(frame["data"] if isinstance(frame, dict) else frame)
-            if self.depth_enabled:
+            if with_depth:
                 depth_frame = self.depth_annotator.get_data()
                 depth = np.asarray(depth_frame["data"] if isinstance(depth_frame, dict) else depth_frame)
-            if (data.size and (not self.depth_enabled or depth.size)) or time.monotonic() >= deadline:
+            if (data.size and (not with_depth or depth.size)) or time.monotonic() >= deadline:
                 break
         if data.shape not in ((480, 640, 3), (480, 640, 4)):
             raise RuntimeError(f"Invalid RGB annotator frame shape {data.shape}")
-        if self.depth_enabled:
+        if with_depth:
             if depth.shape not in ((480, 640), (480, 640, 1)):
                 raise RuntimeError(f"Invalid metric depth annotator frame shape {depth.shape}")
             self.last_depth = depth.reshape(480, 640).astype(np.float32, copy=True)
         actual_flange = self._world(self.flange)
         if not np.allclose(actual_flange, self.robot.flange(q), atol=2e-5):
             raise ValueError("USD flange and URDF FK disagree")
+        self._render_sequence += 1
         return data[:, :, :3].copy(), actual_flange
+
+    def acquire_validation_depth(self, q, count):
+        """Position once and trigger a separate synchronous RTX acquisition for each depth frame."""
+        if not self.depth_enabled or count < 1:
+            raise ValueError("Validation depth acquisition requires enabled metric depth and a positive count")
+        first_image, first_pose = self.acquire(q)
+        frames, metadata = [], []
+        measured = first_pose
+        for index in range(count):
+            if index:
+                _, measured = self._render_at_pose(q)
+                if not np.allclose(measured, first_pose, rtol=0, atol=2e-5):
+                    raise ValueError("Wrist moved during a validation depth burst")
+            frames.append(self.last_depth)
+            metadata.append(dict(render_sequence=self._render_sequence, monotonic_ns=time.monotonic_ns(),
+                                 T_measured=measured.tolist(), synchronized=True, stationary=True))
+        self.last_depth = frames[0]
+        self.last_validation_depths = tuple(frames)
+        self.last_validation_depth_metadata = tuple(metadata)
+        return first_image, first_pose
 
     def _world(self, prim):
         return np.asarray(self._usd_geom.XformCache().GetLocalToWorldTransform(prim)).T.copy()
